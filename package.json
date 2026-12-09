@@ -8,7 +8,9 @@
     "preview": "vite preview",
     "server": "node server/server.mjs",
     "test": "node --test tests/*.test.mjs",
-    "android:sync": "npm run build && npx cap sync android"
+    "android:sync": "npm run build && npx cap sync android",
+    "prebuild": "node scripts/copy-ocr-assets.mjs",
+    "predev": "node scripts/copy-ocr-assets.mjs"
   },
   "license": "MIT",
   "devDependencies": {
@@ -30,7 +32,13 @@
     "@fontsource/marcellus": "^5.3.1",
     "@fontsource/roboto-slab": "^5.3.1",
     "@fontsource/uncial-antiqua": "^5.3.1",
-    "jspdf": "^4.2.1"
+    "@tesseract.js-data/eng": "^1.0.0",
+    "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
+    "pdfjs-dist": "^6.5.438",
+    "pica": "^10.0.3",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0"
   },
   "private": true,
   "type": "module"

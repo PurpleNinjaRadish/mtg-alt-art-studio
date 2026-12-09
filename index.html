@@ -13,11 +13,12 @@
     <div id="conn" class="conn" title="Art generation connection">…</div>
   </header>
   <nav class="tabs" role="tablist">
-    <button data-tab="deck" class="active">1 · Deck</button>
-    <button data-tab="style">2 · Style</button>
-    <button data-tab="art">3 · Art</button>
-    <button data-tab="frame">4 · Frame</button>
-    <button data-tab="print">5 · Print</button>
+    <button data-tab="deck" class="active">Deck</button>
+    <button data-tab="convert">Convert</button>
+    <button data-tab="style">Style</button>
+    <button data-tab="art">Art</button>
+    <button data-tab="frame">Frame</button>
+    <button data-tab="print">Print</button>
     <button data-tab="settings">⚙</button>
   </nav>
 
@@ -34,6 +35,42 @@
       </div>
       <div id="deckStatus" class="status"></div>
       <div id="deckList" class="decklist"></div>
+    </section>
+
+    <!-- CONVERT -->
+    <section id="tab-convert" class="tab">
+      <h2>Convert card sheets</h2>
+      <p class="hint">Upload PDF pages or images of cards (from Gemini, MPCFill or anywhere else). Each page is split into single cards, upscaled to 300 DPI and read on this device. Then each card is matched on Scryfall and its text is checked against Scryfall's.</p>
+      <div class="card-box">
+        <div class="row">
+          <label class="file btn primary">Choose PDF or images<input type="file" id="cvFiles" accept="application/pdf,.pdf,image/*" multiple hidden /></label>
+          <span id="cvFileNames" class="hint small"></span>
+        </div>
+        <div class="row nums">
+          <label class="lbl">Rows <select id="cvRows"><option value="0">Auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+          <label class="lbl">Columns <select id="cvCols"><option value="0">Auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+          <label class="lbl">Trim bleed (mm per side) <select id="cvBleed"><option value="0">None</option><option value="1">1 mm</option><option value="2">2 mm</option><option value="3.05">MPC bleed (≈3 mm)</option><option value="3.175">⅛ inch (3.2 mm)</option></select></label>
+          <label class="lbl">PDF quality <select id="cvDpi"><option value="300">300 DPI</option><option value="400" selected>400 DPI</option><option value="600">600 DPI (slow)</option></select></label>
+        </div>
+        <div class="row">
+          <button id="cvSplit" class="btn primary" disabled>Split into cards</button>
+          <label class="check"><input type="checkbox" id="cvAutoRead" checked /> Read &amp; match automatically</label>
+        </div>
+        <div id="cvPages" class="cv-pages"></div>
+      </div>
+
+      <div class="cv-toolbar">
+        <button id="cvRead" class="btn">Read &amp; match all</button>
+        <button id="cvStop" class="btn ghost" hidden>Stop</button>
+        <label class="lbl inline">Set all to
+          <select id="cvModeAll"><option value="">—</option><option value="auto">Best choice per card</option><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI fix text</option></select></label>
+        <button id="cvAdd" class="btn primary">Add to deck</button>
+        <button id="cvZip" class="btn">Download cards (ZIP)</button>
+        <button id="cvClear" class="btn ghost danger">Clear</button>
+      </div>
+      <div id="cvStatus" class="status"></div>
+      <datalist id="cvNames"></datalist>
+      <div id="cvList" class="cv-list"></div>
     </section>
 
     <!-- STYLE -->
@@ -298,6 +335,8 @@
       <div class="viewer-side">
         <h3 id="viewerName"></h3>
         <a id="viewerLink" target="_blank" rel="noopener">View on Scryfall ↗</a>
+        <label class="lbl" id="vPrintWrap" hidden>Print this card as
+          <select id="vPrintMode"><option value="image">Imported card image</option><option value="frame">Rebuilt frame (Scryfall text)</option></select></label>
         <label class="lbl">Direction for this card's art
           <textarea id="viewerExtra" rows="3" placeholder="e.g. close-up portrait, stormy sky, she holds a glowing staff"></textarea>
         </label>

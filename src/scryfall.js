@@ -126,3 +126,23 @@ export async function autocomplete(q) {
   const { json } = await sf('/cards/autocomplete?q=' + encodeURIComponent(q));
   return json.data || [];
 }
+
+// Best-effort name lookup used when converting card images. Returns card data or null.
+const fuzzyMemo = new Map();
+export async function fuzzyCard(q) {
+  const key = q.trim().toLowerCase();
+  if (key.length < 3) return null;
+  if (fuzzyMemo.has(key)) return fuzzyMemo.get(key);
+  const cache = loadCache();
+  if (cache[key] && Date.now() - cache[key].verifiedAt < DAY) { fuzzyMemo.set(key, cache[key]); return cache[key]; }
+  const { status, json } = await sf('/cards/named?fuzzy=' + encodeURIComponent(q));
+  const card = status === 200 ? toCardData(json) : null;
+  fuzzyMemo.set(key, card);
+  if (card) { cache[card.name.toLowerCase()] = card; saveCache(cache); }
+  return card;
+}
+
+export async function exactCard(name) {
+  const { status, json } = await sf('/cards/named?exact=' + encodeURIComponent(name));
+  return status === 200 ? toCardData(json) : null;
+}

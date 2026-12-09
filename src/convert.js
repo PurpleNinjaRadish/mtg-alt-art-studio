@@ -1,0 +1,296 @@
+// Convert printed/generated card sheets back into individual, print-ready cards:
+// PDF/image pages → card grid detection → crop & bleed trim → upscale to 300 DPI
+// → on-device OCR → Scryfall match → text-match score.
+import Pica from 'pica';
+import { W, H } from './render.js';
+import { fuzzyCard } from './scryfall.js';
+
+const CARD_ASPECT = 63 / 88;
+let pica;
+const getPica = () => (pica ||= new Pica({ features: ['js', 'wasm', 'ww'] }));
+
+// ---------- loading pages ----------
+let pdfjs;
+async function loadPdfJs() {
+  if (pdfjs) return pdfjs;
+  pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.min.js', document.baseURI).href;
+  return pdfjs;
+}
+
+function canvasOf(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+  return c;
+}
+
+// Returns [{ canvas, dpi, label }]. PDFs are rendered at `dpi` (capped so pages stay under ~4800px).
+export async function loadPages(file, { dpi = 300, onProgress = () => {} } = {}) {
+  const pages = [];
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    const lib = await loadPdfJs();
+    const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+    const doc = await task.promise;
+    for (let n = 1; n <= doc.numPages; n++) {
+      onProgress(`Rendering page ${n} of ${doc.numPages}…`);
+      const page = await doc.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      let scale = dpi / 72;
+      const maxSide = 4800;
+      if (Math.max(base.width, base.height) * scale > maxSide) scale = maxSide / Math.max(base.width, base.height);
+      const vp = page.getViewport({ scale });
+      const c = canvasOf(vp.width, vp.height);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, canvas: c, viewport: vp }).promise;
+      pages.push({ canvas: c, dpi: scale * 72, label: `${file.name} · p${n}` });
+      page.cleanup();
+    }
+    await task.destroy?.();
+  } else {
+    const url = URL.createObjectURL(file);
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read image ' + file.name)); i.src = url; });
+    const c = canvasOf(img.naturalWidth, img.naturalHeight);
+    c.getContext('2d').drawImage(img, 0, 0);
+    URL.revokeObjectURL(url);
+    pages.push({ canvas: c, dpi: null, label: file.name });
+  }
+  return pages;
+}
+
+// ---------- grid detection ----------
+function inkProfile(canvas) {
+  const scale = Math.min(1, 1000 / Math.max(canvas.width, canvas.height));
+  const w = Math.round(canvas.width * scale), h = Math.round(canvas.height * scale);
+  const c = canvasOf(w, h); const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(canvas, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data;
+  // background = average of the four corners
+  const px = (x, y) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+  const corners = [px(2, 2), px(w - 3, 2), px(2, h - 3), px(w - 3, h - 3)];
+  const bg = [0, 1, 2].map(k => corners.reduce((a, c2) => a + c2[k], 0) / 4);
+  const cols = new Float32Array(w), rows = new Float32Array(h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    const diff = Math.max(Math.abs(d[i] - bg[0]), Math.abs(d[i + 1] - bg[1]), Math.abs(d[i + 2] - bg[2]));
+    if (diff > 38) { cols[x]++; rows[y]++; }
+  }
+  for (let x = 0; x < w; x++) cols[x] /= h;
+  for (let y = 0; y < h; y++) rows[y] /= w;
+  return { cols, rows, scale, w, h };
+}
+
+function contentRange(prof, thresh) {
+  let a = 0, b = prof.length - 1;
+  while (a < b && prof[a] < thresh) a++;
+  while (b > a && prof[b] < thresh) b--;
+  return [a, b + 1];
+}
+
+// Split [a,b) at gaps (runs of near-empty lines) — returns segments.
+function segments(prof, a, b, minRun) {
+  const segs = []; let start = null, gap = 0;
+  const local = Math.max(0.03, 0.12 * Math.max(...prof.slice(a, b)));
+  for (let i = a; i < b; i++) {
+    if (prof[i] > local) { if (start === null) start = i; gap = 0; }
+    else if (start !== null && ++gap >= minRun) { segs.push([start, i - gap + 1]); start = null; gap = 0; }
+  }
+  if (start !== null) segs.push([start, b]);
+  return segs.filter(s => s[1] - s[0] > (b - a) * 0.08);
+}
+
+function bestGrid(bw, bh) {
+  let best = { r: 3, c: 3, err: Infinity };
+  for (let r = 1; r <= 5; r++) for (let c = 1; c <= 5; c++) {
+    const asp = (bw / c) / (bh / r);
+    const err = Math.min(Math.abs(asp - CARD_ASPECT), Math.abs(asp - 69 / 94)) + (r === 3 && c === 3 ? -0.004 : 0);
+    if (err < best.err) best = { r, c, err };
+  }
+  return best;
+}
+
+// Returns { cells:[{x,y,w,h}], rows, cols, auto:boolean, warn }
+export function detectGrid(canvas, { rows = 0, cols = 0 } = {}) {
+  const p = inkProfile(canvas);
+  const [x0, x1] = contentRange(p.cols, 0.2);
+  const [y0, y1] = contentRange(p.rows, 0.2);
+  const inv = 1 / p.scale;
+  let xs = [[x0, x1]], ys = [[y0, y1]];
+  if (!rows && !cols) {
+    const gx = segments(p.cols, x0, x1, 2), gy = segments(p.rows, y0, y1, 2);
+    if (gx.length > 1) xs = gx;
+    if (gy.length > 1) ys = gy;
+  }
+  const bw = x1 - x0, bh = y1 - y0;
+  let R = rows, C = cols;
+  if (!R || !C) {
+    const g = bestGrid(xs.length > 1 ? (xs[0][1] - xs[0][0]) * xs.length : bw, ys.length > 1 ? (ys[0][1] - ys[0][0]) * ys.length : bh);
+    if (!R) R = ys.length > 1 ? ys.length : g.r;
+    if (!C) C = xs.length > 1 ? xs.length : g.c;
+  }
+  const split = (segs, n, a, b) => segs.length === n ? segs : Array.from({ length: n }, (_, i) => [a + (b - a) * i / n, a + (b - a) * (i + 1) / n]);
+  xs = split(xs, C, x0, x1); ys = split(ys, R, y0, y1);
+  const cells = [];
+  for (const [ya, yb] of ys) for (const [xa, xb] of xs) cells.push({ x: xa * inv, y: ya * inv, w: (xb - xa) * inv, h: (yb - ya) * inv });
+  const asp = cells.length ? cells[0].w / cells[0].h : 0;
+  const warn = asp && Math.abs(asp - CARD_ASPECT) > 0.08 ? `Cells are ${asp.toFixed(2)} wide-to-tall (cards are 0.72). Try setting rows/columns by hand.` : '';
+  return { cells, rows: R, cols: C, auto: !rows && !cols, warn };
+}
+
+// ---------- crop, trim, upscale ----------
+export function cropCell(page, cell, bleedMm = 0) {
+  const pxPerMm = cell.w / (63 + 2 * bleedMm);
+  const t = bleedMm * pxPerMm;
+  const c = canvasOf(cell.w - 2 * t, cell.h - 2 * t);
+  c.getContext('2d').drawImage(page.canvas, cell.x + t, cell.y + t, c.width, c.height, 0, 0, c.width, c.height);
+  return c;
+}
+
+// High-quality resize to exactly 63×88 mm at 300 DPI with light sharpening.
+export async function upscaleCard(src, { sharpen = true } = {}) {
+  const out = canvasOf(W, H);
+  // squeeze any small aspect difference instead of cropping text off
+  await getPica().resize(src, out, sharpen ? { unsharpAmount: 110, unsharpRadius: 0.7, unsharpThreshold: 2 } : {});
+  return out;
+}
+
+export async function upscaleRegion(src, region, maxSide = 1400) {
+  const { x, y, w, h } = region;
+  const crop = canvasOf(w, h);
+  crop.getContext('2d').drawImage(src, x, y, w, h, 0, 0, w, h);
+  const s = maxSide / Math.max(w, h);
+  if (s <= 1) return crop;
+  const out = canvasOf(w * s, h * s);
+  await getPica().resize(crop, out, { unsharpAmount: 90, unsharpRadius: 0.8, unsharpThreshold: 2 });
+  return out;
+}
+
+export const ART_CROPS = {
+  standard: { label: 'Art box (standard frame)', x: 0.075, y: 0.11, w: 0.85, h: 0.45 },
+  tall: { label: 'Tall art (top 2/3)', x: 0.05, y: 0.08, w: 0.9, h: 0.6 },
+  full: { label: 'Whole card (full art)', x: 0, y: 0, w: 1, h: 1 },
+};
+
+// Adds the proxy marking along the bottom edge of an imported card image.
+export function stampProxy(canvas) {
+  const ctx = canvas.getContext('2d');
+  const h = Math.round(canvas.height * 0.018);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,.55)';
+  ctx.font = `400 ${h}px "EB Garamond"`;
+  const text = 'PLAYTEST PROXY · NOT FOR SALE';
+  const tw = ctx.measureText(text).width + h;
+  ctx.fillRect((canvas.width - tw) / 2, canvas.height - h * 1.9, tw, h * 1.4);
+  ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, canvas.width / 2, canvas.height - h * 1.2);
+  ctx.restore();
+  return canvas;
+}
+
+// ---------- OCR ----------
+let workerP;
+async function ocrWorker() {
+  if (!workerP) workerP = (async () => {
+    const { createWorker } = await import('tesseract.js');
+    const base = new URL('./tesseract/', document.baseURI).href;
+    return createWorker('eng', 1, { workerPath: base + 'worker.min.js', corePath: base, langPath: base + 'lang', gzip: true, workerBlobURL: false });
+  })();
+  return workerP;
+}
+export async function terminateOcr() {
+  if (workerP) { const w = await workerP; await w.terminate(); workerP = null; }
+}
+
+// Light preprocessing: grayscale + contrast stretch helps on dark frames.
+function ocrPrep(canvas, scale = 1.6) {
+  const c = canvasOf(canvas.width * scale, canvas.height * scale);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.filter = 'grayscale(1) contrast(1.35)';
+  ctx.drawImage(canvas, 0, 0, c.width, c.height);
+  return c;
+}
+
+export async function readCard(cardCanvas) {
+  const w = await ocrWorker();
+  const { data } = await w.recognize(ocrPrep(cardCanvas));
+  // also read the name bar on its own — big text, best odds
+  const band = canvasOf(cardCanvas.width, cardCanvas.height * 0.11);
+  band.getContext('2d').drawImage(cardCanvas, 0, cardCanvas.height * 0.025, cardCanvas.width, band.height, 0, 0, band.width, band.height);
+  const { data: top } = await w.recognize(ocrPrep(band));
+  return { text: data.text || '', top: top.text || '' };
+}
+
+const cleanLine = l => l.replace(/[|_~=<>{}[\]@#$%^*+\\/]+/g, ' ').replace(/[^A-Za-z0-9',\- ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+export function nameCandidates(ocr) {
+  const lines = [...ocr.top.split('\n'), ...ocr.text.split('\n').slice(0, 5)].map(cleanLine).filter(l => /[A-Za-z]{3}/.test(l));
+  const out = [];
+  for (const l of lines) {
+    // drop trailing short junk (mana-symbol misreads) and leading single letters
+    const words = l.split(' ').filter((w2, i, a) => !(w2.length <= 2 && (i === a.length - 1 || i === 0) && !/^(of|to|in|on|the|a)$/i.test(w2)));
+    const s = words.join(' ').trim();
+    if (s.length >= 3 && !out.includes(s)) out.push(s);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+export async function identify(ocr) {
+  for (const cand of nameCandidates(ocr)) {
+    const card = await fuzzyCard(cand);
+    if (card) return { card, from: cand };
+  }
+  return { card: null, from: null };
+}
+
+const words = s => (s || '').toLowerCase().replace(/\{[^}]+\}/g, ' ').replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(w2 => w2.length >= 3 || /\d/.test(w2));
+
+// Share of the Scryfall words (rules text + type line + name) that the OCR found.
+export function textMatch(card, ocrText) { return textCompare(card, ocrText).score; }
+export function textCompare(card, ocrText) {
+  const face = card.faces[0];
+  const want = words(`${face.name} ${face.type_line} ${face.oracle_text}`);
+  if (!want.length) return { score: 1, missing: [] };
+  const have = new Map();
+  const missing = [];
+  for (const w2 of words(ocrText)) have.set(w2, (have.get(w2) || 0) + 1);
+  let hit = 0;
+  for (const w2 of want) {
+    let n = have.get(w2);
+    if (!n) { // tolerate one-letter OCR slips on longer words
+      let ok = false;
+      for (const [k, v] of have) if (v > 0 && Math.abs(k.length - w2.length) <= 1 && w2.length > 4 && editDistance1(k, w2)) { have.set(k, v - 1); hit++; ok = true; break; }
+      if (!ok) missing.push(w2);
+      continue;
+    }
+    have.set(w2, n - 1); hit++;
+  }
+  return { score: hit / want.length, missing };
+}
+function editDistance1(a, b) {
+  if (a === b) return true;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+export function fixPrompt(face) {
+  const pt = face.power != null ? `\nPower/toughness: ${face.power}/${face.toughness}` : face.loyalty != null ? `\nLoyalty: ${face.loyalty}` : '';
+  return [
+    'This is a trading card image. Recreate it as a sharp, high-resolution, clean version of the SAME card:',
+    'keep the same frame, layout, colors, illustration and composition.',
+    'Fix the printed text so it reads EXACTLY as below — every word, symbol and line break. Do not add any other text.',
+    `Name: ${face.name}`,
+    face.mana_cost ? `Mana cost (as symbols in the top right): ${face.mana_cost}` : '',
+    `Type line: ${face.type_line}`,
+    `Rules text:\n${face.oracle_text}`,
+    face.flavor_text ? `Flavor text (italic): ${face.flavor_text}` : '',
+    pt,
+    'Portrait card, aspect 63:88, no extra borders around the card.',
+  ].filter(Boolean).join('\n');
+}

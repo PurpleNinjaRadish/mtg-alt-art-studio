@@ -1,7 +1,8 @@
 import { TITLE_FONTS, BODY_FONTS, loadFonts, registerCustomFont, customFonts } from './fonts.js';
 import './style.css';
 import { parseDecklist, countCards } from './deck.js';
-import { lookupDeck } from './scryfall.js';
+import { lookupDeck, fuzzyCard, exactCard, autocomplete } from './scryfall.js';
+import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, identify, textMatch, textCompare, fixPrompt, terminateOcr } from './convert.js';
 import { MODELS, buildPrompt, detectServer } from './gemini.js';
 import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl, listOpenRouterModels, startOpenRouterLogin, finishOpenRouterLogin } from './providers.js';
 import { renderFace, renderBack, W, H, DEFAULT_FRAME, FRAME_PRESETS } from './render.js';
@@ -57,8 +58,17 @@ function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92 } = 
   return serialized(async () => {
     await ensureFonts();
     const key = artKey(item.card, fi);
-    const { url } = await getArt(key);
-    await renderFace(canvas, { face: item.card.faces[fi], card: item.card, art: url, faceIndex: fi, frame });
+    const printImg = fi === 0 && item.printMode === 'image' ? await store.get(printKey(item.card)) : null;
+    if (printImg) {
+      const im = await new Promise(res => { const i2 = new Image(); i2.onload = () => res(i2); i2.onerror = () => res(null); i2.src = printImg; });
+      canvas.width = W; canvas.height = H;
+      const cx = canvas.getContext('2d'); cx.fillStyle = '#000'; cx.fillRect(0, 0, W, H);
+      if (im) cx.drawImage(im, 0, 0, W, H);
+      stampProxy(canvas);
+    } else {
+      const { url } = await getArt(key);
+      await renderFace(canvas, { face: item.card.faces[fi], card: item.card, art: url, faceIndex: fi, frame });
+    }
     if (scale === 1) return canvas.toDataURL(type, q);
     const c = document.createElement('canvas');
     c.width = Math.round(W * scale); c.height = Math.round(H * scale);
@@ -68,13 +78,15 @@ function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92 } = 
     return c.toDataURL('image/jpeg', 0.85);
   });
 }
+const printKey = card => `print:${card.oracle_id || card.id}`;
+const usesImage = (item, fi) => fi === 0 && item.printMode === 'image';
 function renderBackURL() {
   return serialized(async () => { await ensureFonts(); await renderBack(canvas, backImage); return canvas.toDataURL('image/jpeg', 0.92); });
 }
 async function thumbFor(item, fi) {
   const key = artKey(item.card, fi);
   const rec = await store.get(key);
-  const tk = `${key}#${rec ? rec.cur : 'none'}#${rec?.versions?.length || 0}#f${frameVer}`;
+  const tk = `${key}#${rec ? rec.cur : 'none'}#${rec?.versions?.length || 0}#f${frameVer}#${usesImage(item, fi) ? 'img' + (item.printVer || 0) : 'fr'}`;
   if (!thumbs.has(tk)) thumbs.set(tk, await renderFaceURL(item, fi, { scale: 0.42 }));
   return thumbs.get(tk);
 }
@@ -86,6 +98,7 @@ function showTab(t) {
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
   if (t === 'art') renderGrid();
   if (t === 'frame') initFramePreview();
+  if (t === 'convert') renderCvList();
   window.scrollTo({ top: 0 });
 }
 
@@ -137,7 +150,12 @@ async function checkDeck() {
   st.className = 'status'; $('#checkDeck').disabled = true;
   try {
     const { found, notFound } = await lookupDeck(entries, m => (st.textContent = m));
-    deck = entries.filter(e => found.has(e.name.toLowerCase())).map(e => ({ key: e.name.toLowerCase(), entry: e, card: found.get(e.name.toLowerCase()) }));
+    const prev = new Map(deck.map(d => [d.card.oracle_id || d.key, d]));
+    deck = entries.filter(e => found.has(e.name.toLowerCase())).map(e => {
+      const card = found.get(e.name.toLowerCase());
+      const old = prev.get(card.oracle_id || e.name.toLowerCase());
+      return { key: e.name.toLowerCase(), entry: e, card, ...(old?.printMode ? { printMode: old.printMode, printVer: old.printVer } : {}) };
+    });
     LS.set('deck-v1', deck);
     const corrected = deck.filter(d => d.card.correctedFrom).length;
     st.textContent = `${countCards(deck.map(d => d.entry))} cards (${deck.length} unique) verified on Scryfall.` +
@@ -169,6 +187,287 @@ function renderDeckList(notFound = []) {
   }));
 }
 if (deck.length) { renderDeckList(); $('#deckStatus').textContent = `${countCards(deck.map(d => d.entry))} cards loaded from last session.`; }
+
+// ---------- convert tab ----------
+let cvFiles = [];
+let cv = [];            // converted cards
+let cvStop = false;
+let cvBusy = false;
+const cvSave = () => store.set('cv-session', cv.map(({ canvas: _c, ...e }) => e)).catch(() => {});
+const MODE_LABEL = { rebuild: 'Rebuild with Scryfall text', original: 'Keep original (upscaled)', aifix: 'AI fix text' };
+function urlToCanvas(url) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => { const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0); res(c); };
+    im.onerror = () => rej(new Error('Image failed to load'));
+    im.src = url;
+  });
+}
+const cvStatus = (m, err) => { const st = $('#cvStatus'); st.textContent = m; st.className = 'status' + (err ? ' err' : ''); };
+const bestMode = e => !e.card ? 'original' : (e.score ?? 0) >= 0.95 ? 'original' : 'rebuild';
+function scoreCv(e) {
+  if (!e.card || !e.ocr) { e.score = null; e.missing = []; return; }
+  const r = textCompare(e.card, `${e.ocr.top}\n${e.ocr.text}`); e.score = r.score; e.missing = r.missing.slice(0, 30);
+}
+
+$('#cvFiles').addEventListener('change', e => {
+  cvFiles = [...e.target.files];
+  $('#cvFileNames').textContent = cvFiles.map(f => f.name).join(', ');
+  $('#cvSplit').disabled = !cvFiles.length;
+});
+$('#cvSplit').addEventListener('click', async () => {
+  if (cvBusy) return;
+  cvBusy = true; $('#cvSplit').disabled = true; cvStop = false;
+  const rows = +$('#cvRows').value, cols = +$('#cvCols').value, bleed = +$('#cvBleed').value, dpi = +$('#cvDpi').value;
+  const pagesBox = $('#cvPages'); pagesBox.innerHTML = '';
+  let added = 0; const warns = [];
+  try {
+    for (const file of cvFiles) {
+      const pages = await loadPages(file, { dpi, onProgress: m => cvStatus(m) });
+      for (const page of pages) {
+        const grid = detectGrid(page.canvas, { rows, cols });
+        if (grid.warn) warns.push(`${page.label}: ${grid.warn}`);
+        // thumbnail with the detected grid drawn on it
+        const th = document.createElement('canvas');
+        const sc = 170 / page.canvas.height;
+        th.width = page.canvas.width * sc; th.height = 170;
+        const tc = th.getContext('2d'); tc.drawImage(page.canvas, 0, 0, th.width, th.height);
+        tc.strokeStyle = '#e0457b'; tc.lineWidth = 1.5;
+        grid.cells.forEach(c => tc.strokeRect(c.x * sc, c.y * sc, c.w * sc, c.h * sc));
+        th.title = `${page.label} — ${grid.rows}×${grid.cols}`;
+        pagesBox.appendChild(th);
+        for (const cell of grid.cells) {
+          cvStatus(`Upscaling card ${added + 1} (${page.label})…`);
+          const up = await upscaleCard(cropCell(page, cell, bleed));
+          cv.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), img: up.toDataURL('image/jpeg', 0.93), source: page.label,
+            name: '', card: null, score: null, mode: 'original', crop: 'standard', status: 'new' });
+          added++;
+        }
+        page.canvas.width = page.canvas.height = 0; // free memory
+      }
+    }
+    await cvSave(); renderCvList();
+    cvStatus(`Split ${added} card(s) from ${cvFiles.length} file(s).${warns.length ? '\n' + warns.join('\n') : ''}`, warns.length > 0);
+    if ($('#cvAutoRead').checked && added) await cvReadAll();
+  } catch (err) { cvStatus('Could not split: ' + err.message, true); }
+  finally { cvBusy = false; $('#cvSplit').disabled = !cvFiles.length; }
+});
+
+function cvTile(e) {
+  const miss = e.missing?.length ? ` title="Not found on the card: ${esc(e.missing.join(', '))}"` : '';
+  const scoreBadge = e.score == null ? '' : e.score >= 0.95
+    ? `<span class="badge ok"${miss}>Text ${Math.round(e.score * 100)}% ✓ matches</span>`
+    : e.score >= 0.8 ? `<span class="badge warn"${miss}>Text ${Math.round(e.score * 100)}% — check</span>`
+    : `<span class="badge bad"${miss}>Text ${Math.round(e.score * 100)}% — differs</span>`;
+  const missLine = e.score != null && e.score < 0.95 && e.missing?.length ? `<div class="hint small miss">Missing or different: ${esc(e.missing.slice(0, 8).join(', '))}${e.missing.length > 8 ? '…' : ''}</div>` : '';
+  const fixBadge = e.fixScore == null ? '' : `<span class="badge ${e.fixScore >= 0.9 ? 'ok' : 'warn'}">AI fix ${Math.round(e.fixScore * 100)}%</span>`;
+  const st = e.status === 'reading' ? '<span class="badge">Reading…</span>' : e.status === 'fixing' ? '<span class="badge">AI fixing…</span>'
+    : e.err ? `<span class="badge bad" title="${esc(e.err)}">${esc(e.err.slice(0, 40))}</span>` : '';
+  return `<div class="cv-item ${e.card ? '' : 'bad'}" data-id="${e.id}">
+    <img src="${e.showResult && e.result ? e.result : e.img}" alt="${esc(e.name || 'card')}" data-act="toggle" title="Tap to switch original / result" />
+    <div class="side">
+      <input value="${esc(e.card ? e.card.name : e.name)}" list="cvNames" data-act="name" placeholder="Card name" aria-label="Card name" />
+      <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${st}</div>${missLine}
+      <select data-act="mode">${Object.entries(MODE_LABEL).map(([k, v]) => `<option value="${k}" ${e.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <select data-act="crop" ${e.mode === 'rebuild' ? '' : 'hidden'}>${Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}" ${e.crop === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+      <div class="mini"><button class="btn ghost" data-act="result">${e.showResult ? 'Show original' : 'Show result'}</button><button class="btn ghost" data-act="read">Re-read</button></div>
+    </div>
+    <button class="x" data-act="remove" aria-label="Remove card">×</button>
+  </div>`;
+}
+function renderCvList() {
+  $('#cvList').innerHTML = cv.length ? cv.map(cvTile).join('') : '<p class="hint">No converted cards yet.</p>';
+}
+function updateCvTile(e) {
+  const el = document.querySelector(`.cv-item[data-id="${e.id}"]`);
+  if (el) el.outerHTML = cvTile(e);
+}
+async function cvReadOne(e) {
+  e.status = 'reading'; e.err = null; updateCvTile(e);
+  try {
+    const c = await urlToCanvas(e.img);
+    e.ocr = await readCard(c);
+    if (!e.card) {
+      const { card } = await identify(e.ocr);
+      if (card) { e.card = card; e.name = card.name; }
+    }
+    scoreCv(e);
+    e.mode = bestMode(e);
+  } catch (err) { e.err = 'Read failed: ' + err.message; }
+  e.status = 'done'; e.result = null; updateCvTile(e);
+}
+async function cvReadAll() {
+  cvStop = false; $('#cvStop').hidden = false; $('#cvRead').disabled = true;
+  const todo = cv.filter(e => e.status !== 'done');
+  let n = 0;
+  for (const e of todo) {
+    if (cvStop) break;
+    cvStatus(`Reading card ${++n} of ${todo.length} on this device…`);
+    await cvReadOne(e);
+    if (n % 5 === 0) cvSave();
+  }
+  await cvSave();
+  $('#cvStop').hidden = true; $('#cvRead').disabled = false;
+  const matched = cv.filter(e => e.card).length, differs = cv.filter(e => e.card && e.score < 0.95).length;
+  cvStatus(`${matched} of ${cv.length} matched on Scryfall. ${differs ? `${differs} don't fully match Scryfall's text and are set to Rebuild (exact text).` : 'All text matches.'} ${cv.length - matched ? `${cv.length - matched} need a name typed in.` : ''}`);
+  terminateOcr();
+}
+$('#cvRead').addEventListener('click', () => { cv.forEach(e => { if (e.status === 'done' && !e.card) e.status = 'new'; }); cvReadAll(); });
+$('#cvStop').addEventListener('click', () => { cvStop = true; });
+$('#cvClear').addEventListener('click', async () => {
+  if (cv.length && !confirm('Remove all converted cards from this list? Cards already added to your deck stay.')) return;
+  cv = []; await cvSave(); renderCvList(); $('#cvPages').innerHTML = ''; cvStatus('');
+});
+$('#cvModeAll').addEventListener('change', e => {
+  const v = e.target.value; if (!v) return;
+  cv.forEach(x => { x.mode = v === 'auto' ? bestMode(x) : v; x.result = null; });
+  e.target.value = ''; cvSave(); renderCvList();
+});
+let cvAcTimer;
+$('#cvList').addEventListener('input', ev => {
+  if (ev.target.dataset.act !== 'name') return;
+  clearTimeout(cvAcTimer);
+  const q = ev.target.value;
+  cvAcTimer = setTimeout(async () => { try { $('#cvNames').innerHTML = (await autocomplete(q)).map(n => `<option value="${esc(n)}">`).join(''); } catch { /* offline */ } }, 250);
+});
+$('#cvList').addEventListener('change', async ev => {
+  const el = ev.target, item = el.closest('.cv-item'); if (!item) return;
+  const e = cv.find(x => x.id === item.dataset.id); if (!e) return;
+  const act = el.dataset.act;
+  if (act === 'name') {
+    const name = el.value.trim(); e.name = name;
+    e.card = name ? (await exactCard(name)) || (await fuzzyCard(name)) : null;
+    scoreCv(e);
+    e.status = 'done'; e.result = null; if (e.card) e.mode = bestMode(e);
+  }
+  if (act === 'mode') { e.mode = el.value; e.result = null; }
+  if (act === 'crop') { e.crop = el.value; e.result = null; }
+  if (e.showResult) e.result = await cvOutput(e).catch(err => { e.err = err.message; return null; });
+  cvSave(); updateCvTile(e);
+});
+$('#cvList').addEventListener('click', async ev => {
+  const el = ev.target.closest('[data-act]'); if (!el || !['toggle', 'result', 'read', 'remove'].includes(el.dataset.act)) return;
+  const e = cv.find(x => x.id === el.closest('.cv-item').dataset.id); if (!e) return;
+  if (el.dataset.act === 'remove') { cv = cv.filter(x => x !== e); cvSave(); renderCvList(); return; }
+  if (el.dataset.act === 'read') { e.card = null; await cvReadOne(e); cvSave(); terminateOcr(); return; }
+  // toggle original/result
+  if (!e.showResult) {
+    if (e.mode === 'aifix' && !e.fixed && !confirm('This sends the card to your image AI to redraw it with the correct text (uses one image credit). Continue?')) return;
+    try { e.result = e.result || await cvOutput(e); e.showResult = true; }
+    catch (err) { e.err = err.message; }
+  } else e.showResult = false;
+  updateCvTile(e);
+});
+
+// The finished card image for one converted entry (W×H data URL).
+async function cvOutput(e, { stamp = true } = {}) {
+  if (e.mode === 'rebuild') {
+    if (!e.card) throw new Error('Needs a Scryfall match to rebuild');
+    const src = await urlToCanvas(e.img);
+    const c = ART_CROPS[e.crop] || ART_CROPS.standard;
+    const art = await upscaleRegion(src, { x: c.x * src.width, y: c.y * src.height, w: c.w * src.width, h: c.h * src.height });
+    const artUrl = art.toDataURL('image/jpeg', 0.92);
+    return serialized(async () => {
+      await ensureFonts();
+      await renderFace(canvas, { face: e.card.faces[0], card: e.card, art: artUrl, faceIndex: 0, frame });
+      return canvas.toDataURL('image/jpeg', 0.93);
+    });
+  }
+  let base = e.img;
+  if (e.mode === 'aifix') {
+    if (!e.card) throw new Error('Needs a Scryfall match to fix the text');
+    if (!e.fixed) await cvAiFix(e);
+    base = e.fixed;
+  }
+  const c = await urlToCanvas(base);
+  if (stamp) stampProxy(c);
+  return c.toDataURL('image/jpeg', 0.93);
+}
+async function cvAiFix(e) {
+  const c = await refreshConn();
+  if (!c.ok) throw new Error(`Connect an image AI first (${c.label})`);
+  e.status = 'fixing'; updateCvTile(e);
+  try {
+    const raw = await generateImage({ prompt: fixPrompt(e.card.faces[0]), refImage: e.img }, aiCtx(c));
+    const up = await upscaleCard(await urlToCanvas(await toDataUrl(raw)));
+    e.fixed = up.toDataURL('image/jpeg', 0.93);
+    const ocr = await readCard(up);
+    e.fixScore = textMatch(e.card, `${ocr.top}\n${ocr.text}`);
+  } finally { e.status = 'done'; }
+}
+async function cvRunFixes(list) {
+  const need = list.filter(e => e.mode === 'aifix' && e.card && !e.fixed);
+  if (!need.length) return true;
+  if (!confirm(`${need.length} card(s) are set to “AI fix text”. This sends each to your image AI (one image credit each). Continue?`)) return false;
+  let n = 0;
+  for (const e of need) {
+    if (cvStop) return false;
+    cvStatus(`AI fixing text ${++n} of ${need.length}: ${e.card.name}…`);
+    try { await cvAiFix(e); } catch (err) { e.err = err.message; }
+    updateCvTile(e);
+  }
+  await cvSave(); terminateOcr();
+  return true;
+}
+
+$('#cvAdd').addEventListener('click', async () => {
+  const ready = cv.filter(e => e.card);
+  if (!ready.length) { cvStatus('No matched cards yet. Read & match, or type names in.', true); return; }
+  cvStop = false;
+  if (!(await cvRunFixes(ready))) return;
+  const lines = [];
+  let n = 0;
+  for (const e of ready) {
+    cvStatus(`Adding ${++n} of ${ready.length}: ${e.card.name}`);
+    const key = e.card.name.toLowerCase();
+    let item = deck.find(d => (d.card.oracle_id || d.key) === (e.card.oracle_id || key));
+    if (item) item.entry.qty++;
+    else { item = { key, entry: { qty: 1, name: e.card.name, set: null, collector: null, foil: false, section: 'main' }, card: e.card }; deck.push(item); }
+    lines.push(`1 ${e.card.name}`);
+    if (e.mode === 'rebuild') {
+      const src = await urlToCanvas(e.img);
+      const c = ART_CROPS[e.crop] || ART_CROPS.standard;
+      const art = await upscaleRegion(src, { x: c.x * src.width, y: c.y * src.height, w: c.w * src.width, h: c.h * src.height });
+      const ak = artKey(e.card, 0);
+      const rec = (await store.get(ak)) || { versions: [], cur: 0 };
+      rec.versions.push(art.toDataURL('image/jpeg', 0.92)); if (rec.versions.length > 4) rec.versions.shift();
+      rec.cur = rec.versions.length - 1; await store.set(ak, rec);
+      delete item.printMode;
+    } else {
+      const img = e.mode === 'aifix' && e.fixed ? e.fixed : e.img;
+      await store.set(printKey(e.card), img);
+      item.printMode = 'image'; item.printVer = (item.printVer || 0) + 1;
+    }
+  }
+  LS.set('deck-v1', deck);
+  const t = $('#deckText');
+  t.value = (t.value.trim() ? t.value.trim() + '\n' : '') + '\n// Converted cards\n' + lines.join('\n');
+  LS.set('deckText', t.value);
+  renderDeckList();
+  cvStatus(`Added ${ready.length} card(s) to your deck. They're on the Art tab and in the Print PDF.${cv.length - ready.length ? ` ${cv.length - ready.length} unmatched card(s) were skipped.` : ''}`);
+});
+
+$('#cvZip').addEventListener('click', async () => {
+  if (!cv.length) { cvStatus('Nothing to download yet.', true); return; }
+  cvStop = false;
+  if (!(await cvRunFixes(cv))) return;
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+  let n = 0;
+  for (const e of cv) {
+    n++;
+    cvStatus(`Rendering ${n} of ${cv.length}…`);
+    let url;
+    try { url = await cvOutput(e); }
+    catch { url = await cvOutput({ ...e, mode: 'original' }); }
+    const name = `${String(n).padStart(3, '0')} ${(e.card?.name || e.name || 'card').replace(/[^\w\- ]+/g, '').trim()}.jpg`;
+    zip.file(name, url.split(',')[1], { base64: true });
+  }
+  cvStatus('Zipping…');
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+  await saveBlob(blob, 'converted-cards.zip');
+  cvStatus(`Saved ${cv.length} card images (63×88 mm at 300 DPI).`);
+});
 
 // ---------- style tab ----------
 const modelSel = $('#model');
@@ -267,7 +566,7 @@ async function refreshTile(i) {
   const st = tile.querySelector('.state');
   const b = keys.some(k => busy.has(k));
   const err = keys.map(k => errors.get(k)).find(Boolean);
-  const missing = (await Promise.all(keys.map(k => store.get(k)))).some(r => !r?.versions?.length);
+  const missing = (await Promise.all(keys.map((k, fi) => usesImage(d, fi) ? { versions: [1] } : store.get(k)))).some(r => !r?.versions?.length);
   if (b) { st.className = 'state'; st.innerHTML = '<div class="spin"></div>'; st.hidden = false; }
   else if (err) { st.className = 'state err'; st.textContent = err; st.hidden = false; }
   else st.hidden = true;
@@ -283,7 +582,7 @@ $('#grid').addEventListener('click', e => {
 async function updateArtStatus(extra = '') {
   let total = 0, done = 0;
   for (const d of deck) for (let fi = 0; fi < d.card.faces.length; fi++) {
-    total++; const r = await store.get(artKey(d.card, fi)); if (r?.versions?.length) done++;
+    total++; if (usesImage(d, fi)) { done++; continue; } const r = await store.get(artKey(d.card, fi)); if (r?.versions?.length) done++;
   }
   $('#artStatus').textContent = deck.length ? `${done} of ${total} faces have art.${busy.size ? ` Generating ${busy.size}…` : ''}${extra ? '\n' + extra : ''}` : '';
   return { total, done };
@@ -332,6 +631,7 @@ $('#genMissing').addEventListener('click', async () => {
   stopFlag = false;
   const jobs = [];
   for (let i = 0; i < deck.length; i++) for (let fi = 0; fi < deck[i].card.faces.length; fi++) {
+    if (usesImage(deck[i], fi)) continue;
     const r = await store.get(artKey(deck[i].card, fi));
     if (!r?.versions?.length) jobs.push({ i, fi });
   }
@@ -355,6 +655,9 @@ async function refreshViewer() {
   $('#viewerLink').href = d.card.scryfall_uri;
   $('#viewerExtra').value = extras[key] || '';
   $('#vFlip').hidden = d.card.faces.length < 2;
+  const hasImport = fi === 0 && !!(await store.get(printKey(d.card)));
+  $('#vPrintWrap').hidden = !hasImport;
+  if (hasImport) $('#vPrintMode').value = d.printMode === 'image' ? 'image' : 'frame';
   $('#viewerImg').src = await renderFaceURL(d, fi, { scale: 0.6 });
   const { rec } = await getArt(key);
   $('#vVer').textContent = rec ? `${rec.cur + 1}/${rec.versions.length}` : '0/0';
@@ -364,6 +667,11 @@ async function refreshViewer() {
   st.textContent = busy.has(key) ? 'Generating…' : (errors.get(key) || '');
   st.className = 'status' + (errors.get(key) ? ' err' : '');
 }
+$('#vPrintMode').addEventListener('change', e => {
+  const d = deck[viewer.i];
+  d.printMode = e.target.value === 'image' ? 'image' : undefined;
+  LS.set('deck-v1', deck); refreshViewer(); refreshTile(viewer.i); updateArtStatus();
+});
 $('#viewerExtra').addEventListener('input', e => {
   const key = artKey(deck[viewer.i].card, viewer.fi);
   extras[key] = e.target.value; LS.set('extras', extras);
@@ -669,6 +977,7 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
 // ---------- boot ----------
 (async () => {
   await loadUserFonts();
+  cv = (await store.get('cv-session')) || [];
   styleRef = (await store.get('styleRef')) || null;
   backImage = (await store.get('backImage')) || null;
   showStyle();

@@ -20,6 +20,21 @@ All rules text is typeset by the app from Scryfall data. The AI never writes tex
 
 Cards use an original frame marked "Playtest proxy · not for sale". They're for casual and playtest use, not for sale or for passing off as real cards.
 
+## Convert existing card sheets
+
+The **Convert** tab turns PDF pages or images of cards (from Gemini, MPCFill or elsewhere) back into individual print-ready cards:
+
+1. **Split:** it auto-detects the card grid (cards that touch, gaps, crop marks) and lets you set rows, columns, MPC/⅛″ bleed trim and PDF render quality.
+2. **Upscale:** each card is resized to 63×88 mm at 300 DPI with sharpening.
+3. **Read & match:** OCR runs on the device (Tesseract, bundled for offline use). Cards are matched on Scryfall by name, and the text-match score lists any words that differ. Unmatched names autocomplete from Scryfall.
+4. **Choose per card:**
+   - **Rebuild with Scryfall text** keeps the card's art and re-typesets it in your Frame style with exact Scryfall text. This is the default whenever the text doesn't fully match.
+   - **Keep original** prints the upscaled card as is.
+   - **AI fix text** asks your image AI to redraw the card with the correct text, then re-checks it.
+5. **Use them:** add them to your deck for the duplex Print PDF, or download a ZIP of individual 300 DPI card images.
+
+Every exported card carries a small "playtest proxy · not for sale" mark.
+
 ## Ways to run it
 
 | | Where the Gemini key lives | How |
