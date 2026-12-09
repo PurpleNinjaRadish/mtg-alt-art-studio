@@ -62,4 +62,7 @@ You can pick the model on the Style tab. The default is Nano Banana 2.1 (`gemini
 
 ## Credits
 
+Mana symbol glyphs come from the [Mana](https://github.com/andrewgioia/mana) project by Andrew Gioia (font: SIL OFL 1.1, code: MIT). They're bundled in `src/symbols/` so they work offline.
+
+
 Card data comes from [Scryfall](https://scryfall.com) and is cached for 24 hours, following Scryfall's API guidelines. This project isn't affiliated with Scryfall, Google or Wizards of the Coast. Magic: The Gathering is a trademark of Wizards of the Coast.

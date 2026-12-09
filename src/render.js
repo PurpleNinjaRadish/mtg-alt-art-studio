@@ -7,6 +7,7 @@ export const W = Math.round(CARD_MM.w / 25.4 * DPI); // 744
 export const H = Math.round(CARD_MM.h / 25.4 * DPI); // 1039
 
 import { titleWeight, bodyWeight } from './fonts.js';
+import { drawManaSymbol, loadSymbols } from './symbols.js';
 const TITLE_FONT = 'Cinzel';
 const BODY_FONT = '"EB Garamond"';
 
@@ -70,6 +71,7 @@ function cover(ctx, img, x, y, w, h) {
 
 // ---------- mana symbols ----------
 export function drawSymbol(ctx, code, cx, cy, d) {
+  if (drawManaSymbol(ctx, code, cx, cy, d)) return;
   const r = d / 2;
   const c = code.toUpperCase();
   const parts = c.split('/');
@@ -318,6 +320,7 @@ function shadowText(ctx, on) {
 // ---------- full card ----------
 export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame = {} }) {
   const f = { ...DEFAULT_FRAME, ...frame };
+  await loadSymbols();
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   const th = themeFor(face, card);
