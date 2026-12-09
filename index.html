@@ -16,7 +16,8 @@
     <button data-tab="deck" class="active">1 · Deck</button>
     <button data-tab="style">2 · Style</button>
     <button data-tab="art">3 · Art</button>
-    <button data-tab="print">4 · Print</button>
+    <button data-tab="frame">4 · Frame</button>
+    <button data-tab="print">5 · Print</button>
     <button data-tab="settings">⚙</button>
   </nav>
 
@@ -95,6 +96,63 @@
       </div>
       <div id="artStatus" class="status"></div>
       <div id="grid" class="grid"></div>
+    </section>
+
+    <!-- FRAME -->
+    <section id="tab-frame" class="tab">
+      <h2>Frame &amp; text</h2>
+      <p class="hint">Changes apply to every card, the thumbnails and the PDF. Card text itself always stays exactly as Scryfall has it.</p>
+      <div class="frame-wrap">
+        <div class="frame-preview">
+          <img id="fPreview" alt="Frame preview" />
+          <div class="row">
+            <select id="fCard" aria-label="Preview card"></select>
+            <button id="fFlip" class="btn ghost" hidden>Other face</button>
+          </div>
+        </div>
+        <div class="frame-controls">
+          <div class="row" id="fPresets"></div>
+          <details open><summary>Frame</summary>
+            <label class="lbl">Layout
+              <select data-k="layout">
+                <option value="fullart">Full art (art fills the card)</option>
+                <option value="classic">Classic (art in a window, fixed text box)</option>
+                <option value="minimal">Minimal (no boxes, text over a dark fade)</option>
+              </select></label>
+            <div class="grid2">
+              <label class="lbl">Border color <input type="color" data-k="border" /></label>
+              <label class="lbl">Outline color <span class="autoc"><input type="color" data-k="accent" /><label class="check"><input type="checkbox" data-auto="accent" /> card color</label></span></label>
+              <label class="lbl">Title &amp; type bar <input type="color" data-k="barColor" /></label>
+              <label class="lbl">Bar opacity <input type="range" data-k="barOpacity" min="0" max="1" step="0.05" /></label>
+              <label class="lbl">Outline width <input type="range" data-k="outline" min="0" max="10" step="1" /></label>
+              <label class="check"><input type="checkbox" data-k="footer" /> Footer strip</label>
+            </div>
+          </details>
+          <details open><summary>Text box</summary>
+            <div class="grid2">
+              <label class="lbl">Box color <span class="autoc"><input type="color" data-k="boxColor" /><label class="check"><input type="checkbox" data-auto="boxColor" /> card color</label></span></label>
+              <label class="lbl">Box opacity <input type="range" data-k="boxOpacity" min="0" max="1" step="0.05" /></label>
+              <label class="lbl">Corner roundness <input type="range" data-k="boxRadius" min="0" max="40" step="1" /></label>
+              <label class="lbl">Max box height (% of card) <input type="range" data-k="boxHeight" min="25" max="60" step="1" /></label>
+            </div>
+          </details>
+          <details open><summary>Text style</summary>
+            <div class="grid2">
+              <label class="lbl">Name &amp; type font <select data-k="titleFont" id="fTitleFont"></select></label>
+              <label class="lbl">Name color <input type="color" data-k="titleColor" /></label>
+              <label class="lbl">Name size <input type="range" data-k="titleSize" min="28" max="52" step="1" /></label>
+              <label class="lbl">Rules text font <select data-k="bodyFont" id="fBodyFont"></select></label>
+              <label class="lbl">Rules text color <span class="autoc"><input type="color" data-k="textColor" /><label class="check"><input type="checkbox" data-auto="textColor" /> auto</label></span></label>
+              <label class="lbl">Rules text size (shrinks to fit) <input type="range" data-k="textSize" min="22" max="44" step="1" /></label>
+              <label class="lbl">Line spacing <input type="range" data-k="lineSpacing" min="1" max="1.5" step="0.02" /></label>
+              <label class="lbl">Alignment <select data-k="align"><option value="left">Left</option><option value="center">Centered</option></select></label>
+              <label class="check"><input type="checkbox" data-k="reminderItalic" /> Italic reminder text</label>
+              <label class="check"><input type="checkbox" data-k="showFlavor" /> Show flavor text</label>
+            </div>
+          </details>
+          <div class="row"><button id="fReset" class="btn ghost">Reset to default</button></div>
+        </div>
+      </div>
     </section>
 
     <!-- PRINT -->

@@ -6,8 +6,9 @@ export const CARD_MM = { w: 63, h: 88 };
 export const W = Math.round(CARD_MM.w / 25.4 * DPI); // 744
 export const H = Math.round(CARD_MM.h / 25.4 * DPI); // 1039
 
+import { titleWeight, bodyWeight } from './fonts.js';
 const TITLE_FONT = 'Cinzel';
-const BODY_FONT = 'EB Garamond';
+const BODY_FONT = '"EB Garamond"';
 
 const THEMES = {
   W: { panel: '#f4eedb', accent: '#cdb977', ink: '#1d1a14' },
@@ -143,24 +144,61 @@ export function costWidth(cost, d) {
   return n ? n * d + (n - 1) * d * 0.12 : 0;
 }
 
+// ---------- frame options ----------
+export const DEFAULT_FRAME = {
+  layout: 'fullart',          // fullart | classic | minimal
+  border: '#0b0b0d',          // outer border color
+  accent: 'auto',             // panel outline color: auto = card color
+  barColor: '#0c0c10',        // title & type bar fill
+  barOpacity: 0.72,
+  titleFont: 'Cinzel',
+  titleColor: '#fbf7ec',
+  titleSize: 40,
+  boxColor: 'auto',           // text box fill: auto = card color tint
+  boxOpacity: 0.9,
+  boxRadius: 16,
+  boxHeight: 46,              // max % of card height the text box may grow to
+  outline: 4,                 // panel outline width
+  bodyFont: 'EB Garamond',
+  textColor: 'auto',
+  textSize: 36,               // starting size; shrinks to fit
+  lineSpacing: 1.12,
+  align: 'left',              // left | center
+  reminderItalic: true,
+  showFlavor: true,
+  footer: true,
+};
+
+export const FRAME_PRESETS = {
+  fullart: { label: 'Full art', values: {} },
+  classic: { label: 'Classic window', values: { layout: 'classic', barOpacity: 0.95, boxOpacity: 1, boxRadius: 10 } },
+  minimal: { label: 'Minimal / borderless', values: { layout: 'minimal', border: '#000000', barOpacity: 0, boxOpacity: 0.55, boxColor: '#000000', textColor: '#f4f1ea', outline: 0, boxRadius: 12 } },
+  parchment: { label: 'Parchment', values: { layout: 'fullart', accent: '#8b6d4a', boxColor: '#efe3c4', boxOpacity: 0.96, barColor: '#3a2a18', barOpacity: 0.85, titleFont: 'Marcellus', bodyFont: 'Libre Baskerville', textSize: 32 } },
+  modern: { label: 'Modern clean', values: { layout: 'fullart', accent: '#ffffff', barColor: '#111111', barOpacity: 0.6, boxColor: '#ffffff', boxOpacity: 0.82, boxRadius: 24, outline: 2, titleFont: 'Inter', bodyFont: 'Inter', textSize: 32, titleSize: 36 } },
+};
+
+function hexA(hex, a) {
+  const h = hex.replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+  return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+}
+
 // ---------- rules text ----------
-function tokenize(text) {
+function tokenize(text, reminderItalic) {
   const out = [];
   let italic = false;
   const re = /(\{[^}]+\})|(\n)|(\s+)|([^\s{]+)/g;
   let m;
   while ((m = re.exec(text))) {
-    if (m[1]) out.push({ t: 'sym', v: m[1].slice(1, -1), italic });
+    if (m[1]) out.push({ t: 'sym', v: m[1].slice(1, -1) });
     else if (m[2]) out.push({ t: 'br' });
     else if (m[3]) out.push({ t: 'sp' });
     else {
-      // reminder text in parentheses is italic
-      let w = m[4];
-      let segs = [];
+      const segs = [];
       let cur = '';
-      for (const ch of w) {
-        if (ch === '(') { if (cur) segs.push({ v: cur, italic }); cur = ch; italic = true; }
-        else if (ch === ')') { cur += ch; segs.push({ v: cur, italic: true }); cur = ''; italic = false; }
+      for (const ch of m[4]) {
+        if (ch === '(') { if (cur) segs.push({ v: cur, italic }); cur = ch; italic = reminderItalic; }
+        else if (ch === ')') { cur += ch; segs.push({ v: cur, italic }); cur = ''; italic = false; }
         else cur += ch;
       }
       if (cur) segs.push({ v: cur, italic });
@@ -170,20 +208,20 @@ function tokenize(text) {
   return out;
 }
 
-function layoutText(ctx, tokens, maxW, size) {
+function layoutText(ctx, tokens, maxW, size, family, weight) {
   const symD = size * 0.86;
-  const font = it => `${it ? 'italic ' : ''}400 ${size}px ${BODY_FONT}`;
+  const font = it => `${it ? 'italic ' : ''}${weight} ${size}px "${family}"`;
   const lines = [[]];
   let x = 0;
-  const spaceW = (ctx.font = font(false), ctx.measureText(' ').width);
+  ctx.font = font(false);
+  const spaceW = ctx.measureText(' ').width;
   let pendingSpace = false;
-  let paragraphs = 1;
   for (const tk of tokens) {
-    if (tk.t === 'br') { lines.push({ br: true }); lines.push([]); x = 0; pendingSpace = false; paragraphs++; continue; }
+    if (tk.t === 'br') { lines.push({ br: true }); lines.push([]); x = 0; pendingSpace = false; continue; }
     if (tk.t === 'sp') { pendingSpace = true; continue; }
     let w;
     if (tk.t === 'sym') w = symD + size * 0.04;
-    else w = tk.segs.reduce((a, s) => (ctx.font = font(s.italic), a + ctx.measureText(s.v).width), 0);
+    else w = tk.segs.reduce((acc, sg) => (ctx.font = font(sg.italic), acc + ctx.measureText(sg.v).width), 0);
     const add = (pendingSpace && x > 0 ? spaceW : 0) + w;
     let line = lines[lines.length - 1];
     if (x + add > maxW && x > 0) { line = []; lines.push(line); x = 0; }
@@ -192,156 +230,212 @@ function layoutText(ctx, tokens, maxW, size) {
     x += w;
     pendingSpace = false;
   }
-  return { lines, symD, font, paragraphs };
+  // record each line's width for centering
+  for (const l of lines) if (Array.isArray(l)) l.width = l.length ? l[l.length - 1].x + l[l.length - 1].w : 0;
+  return { lines, symD, font };
 }
 
-function measureBlock(layout, size) {
-  const lh = size * 1.12;
+function measureBlock(layout, size, ls) {
   let h = 0;
-  for (const l of layout.lines) h += l.br ? size * 0.32 : lh;
+  for (const l of layout.lines) h += l.br ? size * 0.32 : size * ls;
   return h;
 }
 
-function drawLayout(ctx, layout, x, y, size, ink) {
-  const lh = size * 1.12;
+function drawLayout(ctx, layout, x, y, size, ink, ls, align, maxW) {
   let cy = y;
   for (const l of layout.lines) {
     if (l.br) { cy += size * 0.32; continue; }
     const base = cy + size * 0.85;
+    const ox0 = align === 'center' ? x + (maxW - l.width) / 2 : x;
     for (const tk of l) {
-      if (tk.t === 'sym') drawSymbol(ctx, tk.v, x + tk.x + layout.symD / 2, base - size * 0.3, layout.symD);
+      if (tk.t === 'sym') drawSymbol(ctx, tk.v, ox0 + tk.x + layout.symD / 2, base - size * 0.3, layout.symD);
       else {
-        let ox = x + tk.x;
-        for (const s of tk.segs) {
-          ctx.font = layout.font(s.italic); ctx.fillStyle = ink;
+        let ox = ox0 + tk.x;
+        for (const sg of tk.segs) {
+          ctx.font = layout.font(sg.italic); ctx.fillStyle = ink;
           ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-          ctx.fillText(s.v, ox, base);
-          ox += ctx.measureText(s.v).width;
+          ctx.fillText(sg.v, ox, base);
+          ox += ctx.measureText(sg.v).width;
         }
       }
     }
-    cy += lh;
+    cy += size * ls;
   }
   return cy;
 }
 
-function fitName(ctx, name, maxW, start) {
+function fitLine(ctx, text, maxW, start, family, weight, min = 16) {
   let s = start;
-  do { ctx.font = `700 ${s}px ${TITLE_FONT}`; if (ctx.measureText(name).width <= maxW) break; s -= 1; } while (s > 18);
+  for (; s > min; s--) { ctx.font = `${weight} ${s}px "${family}"`; if (ctx.measureText(text).width <= maxW) break; }
+  ctx.font = `${weight} ${s}px "${family}"`;
   return s;
 }
 
+// Fit rules + flavor text into a box. Returns { size, layout, flayout, h }.
+function fitRules(ctx, face, f, textW, maxH, reserve) {
+  const bw = bodyWeight(f.bodyFont);
+  const tokens = tokenize(face.oracle_text || '', f.reminderItalic);
+  const flavor = f.showFlavor && face.flavor_text
+    ? tokenize(face.flavor_text, false).map(t => t.t === 'word' ? { ...t, segs: t.segs.map(sg => ({ ...sg, italic: true })) } : t) : null;
+  let size = f.textSize, layout, flayout = null, h = 0;
+  for (; size >= 14; size -= 1) {
+    layout = layoutText(ctx, tokens, textW, size, f.bodyFont, bw);
+    h = measureBlock(layout, size, f.lineSpacing);
+    flayout = null;
+    if (flavor && size >= Math.min(25, f.textSize * 0.75)) {
+      const fl = layoutText(ctx, flavor, textW, size * 0.92, f.bodyFont, bw);
+      const fh = measureBlock(fl, size * 0.92, f.lineSpacing) + size * 0.7;
+      if (h + fh + reserve <= maxH) { flayout = fl; h += fh; }
+    }
+    if (h + reserve <= maxH) break;
+  }
+  return { size, layout, flayout, h };
+}
+
+function drawRules(ctx, fit, x, y, w, ink, accent, f) {
+  let cy = drawLayout(ctx, fit.layout, x, y, fit.size, ink, f.lineSpacing, f.align, w);
+  if (fit.flayout) {
+    cy += fit.size * 0.25;
+    ctx.strokeStyle = accent; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x + w * 0.15, cy); ctx.lineTo(x + w * 0.85, cy); ctx.stroke();
+    cy += fit.size * 0.45;
+    drawLayout(ctx, fit.flayout, x, cy, fit.size * 0.92, ink, f.lineSpacing, f.align, w);
+  }
+}
+
+function panel(ctx, x, y, w, h, r, fill, alpha, stroke, lw) {
+  ctx.save(); rr(ctx, x, y, w, h, r);
+  if (alpha > 0) { ctx.globalAlpha = alpha; ctx.fillStyle = fill; ctx.fill(); ctx.globalAlpha = 1; }
+  if (lw > 0) { ctx.lineWidth = lw; ctx.strokeStyle = stroke; ctx.stroke(); }
+  ctx.restore();
+}
+
+function shadowText(ctx, on) {
+  if (on) { ctx.shadowColor = 'rgba(0,0,0,.85)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2; }
+  else { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; }
+}
+
 // ---------- full card ----------
-export async function renderFace(canvas, { face, card, art, faceIndex = 0 }) {
+export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame = {} }) {
+  const f = { ...DEFAULT_FRAME, ...frame };
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   const th = themeFor(face, card);
-  const B = 30; // black border
-  ctx.fillStyle = '#0b0b0d'; ctx.fillRect(0, 0, W, H);
+  const accent = f.accent === 'auto' ? th.accent : f.accent;
+  const boxFill = f.boxColor === 'auto' ? th.panel : f.boxColor;
+  const ink = f.textColor === 'auto' ? th.ink : f.textColor;
+  const tw = titleWeight(f.titleFont);
+  const minimal = f.layout === 'minimal', classic = f.layout === 'classic';
+  const B = minimal ? 18 : 30;
+  const footerH = f.footer ? 34 : 0;
+  ctx.fillStyle = f.border; ctx.fillRect(0, 0, W, H);
 
-  // art area
-  const ax = B, ay = B, aw = W - 2 * B, ah = H - 2 * B - 34;
-  ctx.save(); rr(ctx, ax, ay, aw, ah, 18); ctx.clip();
-  const img = await loadImage(art);
-  if (img) cover(ctx, img, ax, ay, aw, ah);
-  else {
-    const g = ctx.createLinearGradient(0, ay, 0, ay + ah);
-    g.addColorStop(0, th.accent); g.addColorStop(1, '#111');
-    ctx.fillStyle = g; ctx.fillRect(ax, ay, aw, ah);
-    ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.font = `400 34px ${BODY_FONT}`;
-    ctx.textAlign = 'center'; ctx.fillText('Art not generated yet', W / 2, H * 0.36);
-  }
-  ctx.restore();
-
+  const ax = B, ay = B, aw = W - 2 * B, ah = H - 2 * B - footerH;
   const px = B + 14, pw = W - 2 * (B + 14);
+  const bottom = H - B - footerH - 14;
+  const img = await loadImage(art);
+  const paintArt = (x, y, w, h, r) => {
+    ctx.save(); rr(ctx, x, y, w, h, r); ctx.clip();
+    if (img) cover(ctx, img, x, y, w, h);
+    else {
+      const g = ctx.createLinearGradient(0, y, 0, y + h);
+      g.addColorStop(0, accent); g.addColorStop(1, '#111');
+      ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.font = `400 30px "EB Garamond"`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('Art not generated yet', x + w / 2, y + h * 0.4);
+    }
+    ctx.restore();
+  };
 
-  // title bar
-  const ty = B + 14, tH = 74;
-  ctx.save();
-  rr(ctx, px, ty, pw, tH, 16);
-  ctx.fillStyle = 'rgba(12,12,16,.72)'; ctx.fill();
-  ctx.lineWidth = 4; ctx.strokeStyle = th.accent; ctx.stroke();
-  ctx.restore();
-  const d = 44;
-  const cw = costWidth(face.mana_cost, d);
-  drawCost(ctx, face.mana_cost, px + pw - 16, ty + tH / 2, d);
-  const nameMax = pw - 36 - cw - (cw ? 14 : 0);
-  const ns = fitName(ctx, face.name, nameMax, 40);
-  ctx.fillStyle = '#fbf7ec'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.font = `700 ${ns}px ${TITLE_FONT}`;
-  ctx.fillText(face.name, px + 20, ty + tH / 2 + 2);
-
-  // stat box value
+  // stat box text
   let stat = null;
   if (face.power != null && face.toughness != null) stat = `${face.power}/${face.toughness}`;
   else if (face.loyalty != null) stat = `◆ ${face.loyalty}`;
   else if (face.defense != null) stat = `⛨ ${face.defense}`;
+  const statReserve = stat ? 30 : 0;
+  const pad = 24, textW = pw - pad * 2;
 
-  // text panel sizing: grow upward to fit text
-  const bottom = H - B - 34 - 14;
-  const innerPad = 24;
-  const tokens = tokenize(face.oracle_text || '');
-  const flavor = face.flavor_text ? tokenize(face.flavor_text) : null;
-  const maxPanelH = H * 0.46, minPanelH = H * 0.25;
-  const textW = pw - innerPad * 2;
-  let size = 36, layout, flayout = null, blockH;
-  for (; size >= 17; size -= 1) {
-    layout = layoutText(ctx, tokens, textW, size);
-    blockH = measureBlock(layout, size);
-    flayout = null;
-    if (flavor && size >= 25) {
-      const fl = layoutText(ctx, flavor.map(t => t.t === 'word' ? { ...t, segs: t.segs.map(s => ({ ...s, italic: true })) } : t), textW, size * 0.92);
-      const fh = measureBlock(fl, size * 0.92) + size * 0.7;
-      if (blockH + fh + innerPad * 2 + (stat ? 30 : 0) <= maxPanelH) { flayout = fl; blockH += fh; }
+  const tH = 74, ty = B + 14, tyH = 60;
+  let tpY, panelH, fit, tyY;
+
+  if (classic) {
+    // solid frame body, art in a window, fixed text box
+    ctx.save(); rr(ctx, ax, ay, aw, ah, 18); ctx.fillStyle = hexA(accent, 1); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill(); ctx.restore();
+    panelH = H * (Math.min(f.boxHeight, 40) / 100);
+    tpY = bottom - panelH;
+    tyY = tpY - tyH - 10;
+    const winY = ty + tH + 8, winH = tyY - 8 - winY;
+    paintArt(px, winY, pw, winH, 8);
+    ctx.save(); rr(ctx, px, winY, pw, winH, 8); ctx.lineWidth = Math.max(2, f.outline); ctx.strokeStyle = accent; ctx.stroke(); ctx.restore();
+    fit = fitRules(ctx, face, f, textW, panelH - pad * 2, statReserve);
+  } else {
+    paintArt(ax, ay, aw, ah, minimal ? 10 : 18);
+    fit = fitRules(ctx, face, f, textW, H * (f.boxHeight / 100) - pad * 2, statReserve);
+    panelH = Math.max(H * 0.2, fit.h + pad * 2 + statReserve);
+    tpY = bottom - panelH;
+    tyY = tpY - tyH - 10;
+    if (minimal) {
+      // dark fade behind the text so it stays readable without boxes
+      const g = ctx.createLinearGradient(0, tyY - 60, 0, H);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.35, hexA(boxFill, f.boxOpacity)); g.addColorStop(1, hexA(boxFill, Math.min(1, f.boxOpacity + 0.25)));
+      ctx.save(); rr(ctx, ax, ay, aw, ah, 10); ctx.clip(); ctx.fillStyle = g; ctx.fillRect(ax, tyY - 60, aw, H); 
+      const g2 = ctx.createLinearGradient(0, ay, 0, ay + 160);
+      g2.addColorStop(0, 'rgba(0,0,0,.65)'); g2.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g2; ctx.fillRect(ax, ay, aw, 160); ctx.restore();
     }
-    if (blockH + innerPad * 2 + (stat ? 30 : 0) <= maxPanelH) break;
   }
-  const panelH = Math.max(minPanelH, blockH + innerPad * 2 + (stat ? 30 : 0));
-  const tpY = bottom - panelH;
+
+  // title bar
+  panel(ctx, px, ty, pw, tH, 16, f.barColor, f.barOpacity, accent, f.outline);
+  const d = 44;
+  const cw = costWidth(face.mana_cost, d);
+  drawCost(ctx, face.mana_cost, px + pw - 16, ty + tH / 2, d);
+  shadowText(ctx, f.barOpacity < 0.4);
+  fitLine(ctx, face.name, pw - 36 - cw - (cw ? 14 : 0), f.titleSize, f.titleFont, tw);
+  ctx.fillStyle = f.titleColor; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(face.name, px + 20, ty + tH / 2 + 2);
+  shadowText(ctx, false);
 
   // type bar
-  const tyH = 60, tyY = tpY - tyH - 10;
-  ctx.save(); rr(ctx, px, tyY, pw, tyH, 14);
-  ctx.fillStyle = 'rgba(12,12,16,.72)'; ctx.fill();
-  ctx.lineWidth = 4; ctx.strokeStyle = th.accent; ctx.stroke(); ctx.restore();
-  let ts = 32; ctx.font = `700 ${ts}px ${TITLE_FONT}`;
-  while (ctx.measureText(face.type_line).width > pw - 40 && ts > 16) { ts--; ctx.font = `700 ${ts}px ${TITLE_FONT}`; }
-  ctx.fillStyle = '#fbf7ec'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  panel(ctx, px, tyY, pw, tyH, 14, f.barColor, f.barOpacity, accent, f.outline);
+  shadowText(ctx, f.barOpacity < 0.4);
+  fitLine(ctx, face.type_line, pw - 40, Math.round(f.titleSize * 0.8), f.titleFont, tw);
+  ctx.fillStyle = f.titleColor; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText(face.type_line, px + 20, tyY + tyH / 2 + 2);
+  shadowText(ctx, false);
 
-  // text panel
-  ctx.save(); rr(ctx, px, tpY, pw, panelH, 16);
-  ctx.globalAlpha = 0.9; ctx.fillStyle = th.panel; ctx.fill(); ctx.globalAlpha = 1;
-  ctx.lineWidth = 4; ctx.strokeStyle = th.accent; ctx.stroke(); ctx.restore();
-  let cy = tpY + innerPad;
-  if (!tokens.length && !flayout) cy = tpY + innerPad;
-  cy = drawLayout(ctx, layout, px + innerPad, cy, size, th.ink);
-  if (flayout) {
-    cy += size * 0.25;
-    ctx.strokeStyle = th.accent; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(px + pw * 0.2, cy); ctx.lineTo(px + pw * 0.8, cy); ctx.stroke();
-    cy += size * 0.45;
-    drawLayout(ctx, flayout, px + innerPad, cy, size * 0.92, th.ink);
-  }
+  // text box
+  if (!minimal) panel(ctx, px, tpY, pw, panelH, f.boxRadius, boxFill, f.boxOpacity, accent, f.outline);
+  const textTop = classic ? tpY + pad + Math.max(0, (panelH - pad * 2 - statReserve - fit.h) / 2) : tpY + pad;
+  shadowText(ctx, minimal);
+  drawRules(ctx, fit, px + pad, textTop, textW, ink, accent, f);
+  shadowText(ctx, false);
 
   // P/T or loyalty
   if (stat) {
-    ctx.font = `700 40px ${TITLE_FONT}`;
+    ctx.font = `${tw} 40px "${f.titleFont}"`;
     const sw = Math.max(120, ctx.measureText(stat).width + 44), sh = 62;
     const sx = px + pw - sw + 6, sy = bottom - sh + 22;
-    ctx.save(); rr(ctx, sx, sy, sw, sh, 14);
-    ctx.fillStyle = '#16161a'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = th.accent; ctx.stroke(); ctx.restore();
+    panel(ctx, sx, sy, sw, sh, 14, '#16161a', 1, accent, Math.max(2, f.outline));
     ctx.fillStyle = '#fbf7ec'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(stat, sx + sw / 2, sy + sh / 2 + 2);
   }
 
   // footer
-  ctx.fillStyle = '#a7a39a'; ctx.font = `400 19px ${BODY_FONT}`; ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.fillText('PLAYTEST PROXY · NOT FOR SALE', B + 8, H - B - 15);
-  ctx.textAlign = 'right';
-  const side = card?.dfc ? (faceIndex === 0 ? 'Front · ' : 'Back · ') : '';
-  ctx.fillText(`${side}Art: Nano Banana (AI) · Text: Scryfall`, W - B - 8 - (stat ? 0 : 0), H - B - 15);
+  if (f.footer) {
+    ctx.fillStyle = '#a7a39a'; ctx.font = `400 19px "EB Garamond"`; ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText('PLAYTEST PROXY · NOT FOR SALE', B + 8, H - B - 15);
+    ctx.textAlign = 'right';
+    const side = card?.dfc ? (faceIndex === 0 ? 'Front · ' : 'Back · ') : '';
+    ctx.fillText(`${side}AI art · Text: Scryfall`, W - B - 8, H - B - 15);
+  } else {
+    // keep the proxy marking even when the footer strip is hidden
+    ctx.save(); ctx.translate(B / 2 + 2, H / 2); ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = 'rgba(200,200,200,.75)'; ctx.font = `400 13px "EB Garamond"`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('PLAYTEST PROXY · NOT FOR SALE', 0, 0); ctx.restore();
+  }
   return canvas;
 }
 

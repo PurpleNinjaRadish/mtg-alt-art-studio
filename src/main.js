@@ -1,14 +1,10 @@
-import '@fontsource/cinzel/400.css';
-import '@fontsource/cinzel/700.css';
-import '@fontsource/eb-garamond/400.css';
-import '@fontsource/eb-garamond/400-italic.css';
-import '@fontsource/eb-garamond/700.css';
+import { TITLE_FONTS, BODY_FONTS, loadFonts } from './fonts.js';
 import './style.css';
 import { parseDecklist, countCards } from './deck.js';
 import { lookupDeck } from './scryfall.js';
 import { MODELS, buildPrompt, detectServer } from './gemini.js';
 import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl, listOpenRouterModels, startOpenRouterLogin, finishOpenRouterLogin } from './providers.js';
-import { renderFace, renderBack, W, H } from './render.js';
+import { renderFace, renderBack, W, H, DEFAULT_FRAME, FRAME_PRESETS } from './render.js';
 import { buildPdf } from './pdf.js';
 import * as store from './store.js';
 import { saveBlob, readFileAsDataURL, downscale, isNative } from './files.js';
@@ -27,6 +23,8 @@ const settings = Object.assign({
 }, LS.get('settings', {}));
 const saveSettings = () => LS.set('settings', settings);
 
+let frame = { ...DEFAULT_FRAME, ...LS.get('frame-v1', {}) };
+let frameVer = 0;
 let deck = LS.get('deck-v1', []);          // [{ key, entry, card }]
 let extras = LS.get('extras', {});         // artKey -> direction text
 let styleRef = null;                       // data URL
@@ -42,14 +40,8 @@ const artKey = (card, fi) => `art:${card.oracle_id || card.id}:${fi}`;
 // ---------- rendering (one shared canvas, serialized) ----------
 const canvas = document.createElement('canvas');
 let renderChain = Promise.resolve();
-let fontsReady;
 function ensureFonts() {
-  if (!fontsReady) fontsReady = Promise.all([
-    document.fonts.load('700 40px Cinzel'), document.fonts.load('400 40px Cinzel'),
-    document.fonts.load('400 30px "EB Garamond"'), document.fonts.load('italic 400 30px "EB Garamond"'),
-    document.fonts.load('700 30px "EB Garamond"'),
-  ]).catch(() => {});
-  return fontsReady;
+  return Promise.all([loadFonts(frame.titleFont, frame.bodyFont), loadFonts('Cinzel', 'EB Garamond')]);
 }
 function serialized(fn) {
   const p = renderChain.then(fn, fn);
@@ -66,7 +58,7 @@ function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92 } = 
     await ensureFonts();
     const key = artKey(item.card, fi);
     const { url } = await getArt(key);
-    await renderFace(canvas, { face: item.card.faces[fi], card: item.card, art: url, faceIndex: fi });
+    await renderFace(canvas, { face: item.card.faces[fi], card: item.card, art: url, faceIndex: fi, frame });
     if (scale === 1) return canvas.toDataURL(type, q);
     const c = document.createElement('canvas');
     c.width = Math.round(W * scale); c.height = Math.round(H * scale);
@@ -82,7 +74,7 @@ function renderBackURL() {
 async function thumbFor(item, fi) {
   const key = artKey(item.card, fi);
   const rec = await store.get(key);
-  const tk = `${key}#${rec ? rec.cur : 'none'}#${rec?.versions?.length || 0}`;
+  const tk = `${key}#${rec ? rec.cur : 'none'}#${rec?.versions?.length || 0}#f${frameVer}`;
   if (!thumbs.has(tk)) thumbs.set(tk, await renderFaceURL(item, fi, { scale: 0.42 }));
   return thumbs.get(tk);
 }
@@ -93,6 +85,7 @@ function showTab(t) {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
   if (t === 'art') renderGrid();
+  if (t === 'frame') initFramePreview();
   window.scrollTo({ top: 0 });
 }
 
@@ -403,6 +396,70 @@ $('#vPng').addEventListener('click', async () => {
 });
 $('#vClose').addEventListener('click', () => dlg.close());
 dlg.addEventListener('close', () => { viewer.i = -1; });
+
+// ---------- frame tab ----------
+$('#fTitleFont').innerHTML = TITLE_FONTS.map(f => `<option value="${esc(f.family)}" style="font-family:'${esc(f.family)}'">${esc(f.label)}</option>`).join('');
+$('#fBodyFont').innerHTML = BODY_FONTS.map(f => `<option value="${esc(f.family)}" style="font-family:'${esc(f.family)}'">${esc(f.label)}</option>`).join('');
+$('#fPresets').innerHTML = Object.entries(FRAME_PRESETS).map(([k, p]) => `<button class="btn ghost" data-preset="${k}">${esc(p.label)}</button>`).join('');
+const fview = { i: 0, fi: 0 };
+function syncFrameControls() {
+  document.querySelectorAll('#tab-frame [data-k]').forEach(el => {
+    const k = el.dataset.k, v = frame[k];
+    if (el.type === 'checkbox') el.checked = !!v;
+    else if (el.type === 'color') el.value = v === 'auto' ? (k === 'textColor' ? '#1d1a14' : k === 'boxColor' ? '#f1e4b8' : '#c9a227') : v;
+    else el.value = String(v);
+  });
+  document.querySelectorAll('#tab-frame [data-auto]').forEach(el => {
+    el.checked = frame[el.dataset.auto] === 'auto';
+    el.closest('.autoc').querySelector('input[type=color]').disabled = el.checked;
+  });
+}
+let frameTimer;
+function frameChanged() {
+  LS.set('frame-v1', frame);
+  frameVer++;
+  clearTimeout(frameTimer);
+  frameTimer = setTimeout(renderFramePreview, 90);
+}
+document.querySelectorAll('#tab-frame [data-k]').forEach(el => el.addEventListener('input', () => {
+  const k = el.dataset.k;
+  frame[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
+  frameChanged();
+}));
+document.querySelectorAll('#tab-frame [data-auto]').forEach(el => el.addEventListener('change', () => {
+  const k = el.dataset.auto;
+  const color = el.closest('.autoc').querySelector('input[type=color]');
+  frame[k] = el.checked ? 'auto' : color.value;
+  color.disabled = el.checked;
+  frameChanged();
+}));
+$('#fPresets').addEventListener('click', e => {
+  const b = e.target.closest('[data-preset]'); if (!b) return;
+  frame = { ...DEFAULT_FRAME, ...FRAME_PRESETS[b.dataset.preset].values };
+  syncFrameControls(); frameChanged();
+});
+$('#fReset').addEventListener('click', () => { frame = { ...DEFAULT_FRAME }; syncFrameControls(); frameChanged(); });
+$('#fCard').addEventListener('change', e => { fview.i = +e.target.value; fview.fi = 0; renderFramePreview(); });
+$('#fFlip').addEventListener('click', () => { fview.fi = fview.fi ? 0 : 1; renderFramePreview(); });
+// sample card so the tab works before a deck is loaded
+const SAMPLE = { key: 'sample', entry: { qty: 1 }, card: { id: 'sample', oracle_id: 'sample', name: 'Sample Card', dfc: false, color_identity: ['G', 'W'],
+  faces: [{ name: 'Verdant Sentinel', mana_cost: '{2}{G}{W}', type_line: 'Creature — Elf Knight', colors: ['G', 'W'], power: '3', toughness: '4',
+    oracle_text: 'Vigilance\nWhen Verdant Sentinel enters, you gain 3 life. (Life gained is added to your total.)\n{T}: Add {G} or {W}.',
+    flavor_text: 'The forest remembers every promise.' }] } };
+function previewItem() { return deck[fview.i] || SAMPLE; }
+function initFramePreview() {
+  syncFrameControls();
+  $('#fCard').innerHTML = deck.length ? deck.map((d, i) => `<option value="${i}">${esc(d.card.name)}</option>`).join('') : '<option>Sample card</option>';
+  if (fview.i >= deck.length) fview.i = 0;
+  $('#fCard').value = String(fview.i);
+  renderFramePreview();
+}
+async function renderFramePreview() {
+  const item = previewItem();
+  $('#fFlip').hidden = item.card.faces.length < 2;
+  if (fview.fi >= item.card.faces.length) fview.fi = 0;
+  $('#fPreview').src = await renderFaceURL(item, fview.fi, { scale: 0.6 });
+}
 
 // ---------- print tab ----------
 const bind = (id, key, prop = 'value', cast = v => v) => {
