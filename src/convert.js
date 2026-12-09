@@ -77,7 +77,7 @@ function inkProfile(canvas) {
   }
   for (let x = 0; x < w; x++) cols[x] /= h;
   for (let y = 0; y < h; y++) rows[y] /= w;
-  return { cols, rows, scale, w, h };
+  return { cols, rows, scale, w, h, bg };
 }
 
 function contentRange(prof, thresh) {
@@ -99,6 +99,40 @@ function segments(prof, a, b, minRun) {
   return segs.filter(s => s[1] - s[0] > (b - a) * 0.08);
 }
 
+// Sharpen an edge of the content box at full resolution (the profile is downscaled).
+function refineEdge(canvas, bg, pos, axis, dir, from, to) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const span = 10;
+  const a = Math.max(0, Math.round(pos - span)), len = span * 2;
+  const isX = axis === 'x';
+  const along0 = Math.round(from), alongLen = Math.max(1, Math.round(to - from));
+  const img = isX ? ctx.getImageData(a, along0, Math.min(len, canvas.width - a), alongLen) : ctx.getImageData(along0, a, alongLen, Math.min(len, canvas.height - a));
+  const d = img.data, iw = img.width, ih = img.height;
+  const fracAt = k => {
+    let ink = 0, n = 0;
+    for (let t = 0; t < (isX ? ih : iw); t += 3) {
+      const x = isX ? k : t, y = isX ? t : k;
+      const i = (y * iw + x) * 4;
+      if (Math.max(Math.abs(d[i] - bg[0]), Math.abs(d[i + 1] - bg[1]), Math.abs(d[i + 2] - bg[2])) > 38) ink++;
+      n++;
+    }
+    return ink / n;
+  };
+  const max = isX ? iw : ih;
+  if (dir > 0) { for (let k = 0; k < max; k++) if (fracAt(k) > 0.5) return a + k; }
+  else { for (let k = max - 1; k >= 0; k--) if (fracAt(k) > 0.5) return a + k + 1; }
+  return pos;
+}
+
+// When cards are separated by gaps, card centres sit halfway between gap centres —
+// this stays right even when a card's light border or footer blends into the page.
+function centersFromGaps(segs) {
+  if (segs.length < 2) return null;
+  const gaps = segs.slice(0, -1).map((sg, i) => (sg[1] + segs[i + 1][0]) / 2);
+  const pitch = gaps.length > 1 ? (gaps[gaps.length - 1] - gaps[0]) / (gaps.length - 1) : (segs[1][0] - segs[0][0]);
+  return segs.map((_, i) => i < gaps.length ? gaps[i] - pitch / 2 : gaps[gaps.length - 1] + pitch / 2);
+}
+
 function bestGrid(bw, bh) {
   let best = { r: 3, c: 3, err: Infinity };
   for (let r = 1; r <= 5; r++) for (let c = 1; c <= 5; c++) {
@@ -110,16 +144,17 @@ function bestGrid(bw, bh) {
 }
 
 // Returns { cells:[{x,y,w,h}], rows, cols, auto:boolean, warn }
-export function detectGrid(canvas, { rows = 0, cols = 0 } = {}) {
+export function detectGrid(canvas, { rows = 0, cols = 0, dpi = null, bleed = 0, edge = 0 } = {}) {
   const p = inkProfile(canvas);
   const [x0, x1] = contentRange(p.cols, 0.2);
   const [y0, y1] = contentRange(p.rows, 0.2);
   const inv = 1 / p.scale;
   let xs = [[x0, x1]], ys = [[y0, y1]];
+  let cx = null, cy = null;
   if (!rows && !cols) {
     const gx = segments(p.cols, x0, x1, 2), gy = segments(p.rows, y0, y1, 2);
-    if (gx.length > 1) xs = gx;
-    if (gy.length > 1) ys = gy;
+    if (gx.length > 1) { xs = gx; cx = centersFromGaps(gx); }
+    if (gy.length > 1) { ys = gy; cy = centersFromGaps(gy); }
   }
   const bw = x1 - x0, bh = y1 - y0;
   let R = rows, C = cols;
@@ -128,13 +163,74 @@ export function detectGrid(canvas, { rows = 0, cols = 0 } = {}) {
     if (!R) R = ys.length > 1 ? ys.length : g.r;
     if (!C) C = xs.length > 1 ? xs.length : g.c;
   }
-  const split = (segs, n, a, b) => segs.length === n ? segs : Array.from({ length: n }, (_, i) => [a + (b - a) * i / n, a + (b - a) * (i + 1) / n]);
-  xs = split(xs, C, x0, x1); ys = split(ys, R, y0, y1);
-  const cells = [];
-  for (const [ya, yb] of ys) for (const [xa, xb] of xs) cells.push({ x: xa * inv, y: ya * inv, w: (xb - xa) * inv, h: (yb - ya) * inv });
-  const asp = cells.length ? cells[0].w / cells[0].h : 0;
+  // full-resolution outer edges for cards that touch (uniform split)
+  let fx0 = x0 * inv, fx1 = x1 * inv, fy0 = y0 * inv, fy1 = y1 * inv;
+  try {
+    fx0 = refineEdge(canvas, p.bg, fx0, 'x', 1, fy0 + (fy1 - fy0) * 0.1, fy0 + (fy1 - fy0) * 0.9);
+    fx1 = refineEdge(canvas, p.bg, fx1, 'x', -1, fy0 + (fy1 - fy0) * 0.1, fy0 + (fy1 - fy0) * 0.9);
+    fy0 = refineEdge(canvas, p.bg, fy0, 'y', 1, fx0 + (fx1 - fx0) * 0.1, fx0 + (fx1 - fx0) * 0.9);
+    fy1 = refineEdge(canvas, p.bg, fy1, 'y', -1, fx0 + (fx1 - fx0) * 0.1, fx0 + (fx1 - fx0) * 0.9);
+  } catch { /* keep coarse edges */ }
+  const sx = v => v * p.scale;
+  const uniform = (segs, n, a, b) => segs.length === n ? segs : Array.from({ length: n }, (_, i) => [a + (b - a) * i / n, a + (b - a) * (i + 1) / n]);
+  if (xs.length !== C) { xs = uniform([], C, sx(fx0), sx(fx1)); cx = null; }
+  if (ys.length !== R) { ys = uniform([], R, sx(fy0), sx(fy1)); cy = null; }
+  const raw = [];
+  ys.forEach(([ya, yb], r) => xs.forEach(([xa, xb], c) => raw.push({
+    x: xa * inv, y: ya * inv, w: (xb - xa) * inv, h: (yb - ya) * inv,
+    cx: cx ? cx[c] * inv : null, cy: cy ? cy[r] * inv : null,
+    pitchW: cx && cx.length > 1 ? (cx[1] - cx[0]) * inv : null, pitchH: cy && cy.length > 1 ? (cy[1] - cy[0]) * inv : null,
+  })));
+  const asp = raw.length ? raw[0].w / raw[0].h : 0;
+  const solved = solveGrid({ cx, cy, inv, R, C, dpi, bleed, edge, pageW: canvas.width, pageH: canvas.height, box: [fx0, fy0, fx1, fy1] });
+  const cells = solved || raw.map(c => fitCard(c, { dpi, bleed, edge, pageW: canvas.width, pageH: canvas.height }));
   const warn = asp && Math.abs(asp - CARD_ASPECT) > 0.08 ? `Cells are ${asp.toFixed(2)} wide-to-tall (cards are 0.72). Try setting rows/columns by hand.` : '';
   return { cells, rows: R, cols: C, auto: !rows && !cols, warn };
+}
+
+// Cards laid out with gaps: from the spacing in both directions we can solve the true card
+// size and gap (cards are 63:88), then place the grid centred on the page — this finds
+// borders that are the same colour as the paper. Only used when the result contains
+// everything that was detected.
+function solveGrid({ cx, cy, inv, R, C, dpi, bleed, edge, pageW, pageH, box }) {
+  if (!cx || !cy || cx.length !== C || cy.length !== R || C < 2 || R < 2) return null;
+  const pX = (cx[cx.length - 1] - cx[0]) / (C - 1) * inv, pY = (cy[cy.length - 1] - cy[0]) / (R - 1) * inv;
+  const A = (63 + 2 * bleed) / (88 + 2 * bleed);
+  let cw, ch;
+  if (dpi) { cw = (63 + 2 * bleed) * dpi / 25.4; ch = (88 + 2 * bleed) * dpi / 25.4; }
+  else { const g = (pX - A * pY) / (1 - A); cw = pX - g; ch = pY - g; }
+  const gx = pX - cw, gy = pY - ch;
+  if (!(cw > 0 && ch > 0) || gx < -2 || gy < -2 || Math.abs(gx - gy) > Math.max(6, 0.02 * cw)) return null;
+  const gridW = C * cw + (C - 1) * gx, gridH = R * ch + (R - 1) * gy;
+  const ox = (pageW - gridW) / 2, oy = (pageH - gridH) / 2;
+  const [bx0, by0, bx1, by1] = box, tol = 3;
+  if (bx0 < ox - tol || by0 < oy - tol || bx1 > ox + gridW + tol || by1 > oy + gridH + tol) return null;
+  const cells = [];
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    let x = ox + c * pX, y = oy + r * pY, w = cw, h = ch;
+    if (edge) { const e = edge * (w / (63 + 2 * bleed)); x -= e; y -= e; w += 2 * e; h += 2 * e; }
+    cells.push({ x: Math.max(0, x), y: Math.max(0, y), w: Math.min(w, pageW), h: Math.min(h, pageH) });
+  }
+  return cells;
+}
+
+// Grow a detected cell back out to the full card so light borders that blend into the
+// page aren't cut off: exact size when the PDF is printed at true scale, otherwise the
+// 63×88 (+bleed) shape, then an optional manual edge adjustment.
+export function fitCard(c, { dpi, bleed = 0, edge = 0, pageW, pageH }) {
+  const cw = 63 + 2 * bleed, ch = 88 + 2 * bleed, A = cw / ch;
+  let { x, y, w, h } = c;
+  const cx = c.cx ?? x + w / 2, cy = c.cy ?? y + h / 2;
+  const ew = dpi ? cw * dpi / 25.4 : 0, eh = dpi ? ch * dpi / 25.4 : 0;
+  if (dpi && w > ew * 0.8 && w < ew * 1.03 && h > eh * 0.8 && h < eh * 1.03) { w = ew; h = eh; }
+  else if (w / h < A) w = h * A;
+  else h = w / A;
+  if (edge) { const g = edge * (w / cw); w += 2 * g; h += 2 * g; }
+  x = cx - w / 2; y = cy - h / 2;
+  // keep inside the page
+  x = Math.max(0, Math.min(x, pageW - w)); y = Math.max(0, Math.min(y, pageH - h));
+  w = Math.min(w, pageW); h = Math.min(h, pageH);
+  return { x, y, w, h };
 }
 
 // ---------- crop, trim, upscale ----------

@@ -50,6 +50,7 @@
           <label class="lbl">Rows <select id="cvRows"><option value="0">Auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
           <label class="lbl">Columns <select id="cvCols"><option value="0">Auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
           <label class="lbl">Trim bleed (mm per side) <select id="cvBleed"><option value="0">None</option><option value="1">1 mm</option><option value="2">2 mm</option><option value="3.05">MPC bleed (≈3 mm)</option><option value="3.175">⅛ inch (3.2 mm)</option></select></label>
+          <label class="lbl">Edge adjust <select id="cvEdge"><option value="-1">Tighter (−1 mm)</option><option value="0" selected>Auto (keep full border)</option><option value="0.5">+0.5 mm</option><option value="1">+1 mm</option><option value="2">+2 mm</option><option value="3">+3 mm</option></select></label>
           <label class="lbl">PDF quality <select id="cvDpi"><option value="300">300 DPI</option><option value="400" selected>400 DPI</option><option value="600">600 DPI (slow)</option></select></label>
         </div>
         <div class="row">
@@ -176,6 +177,11 @@
               <label class="lbl">Texture strength <input type="range" data-k="textureStrength" min="0" max="1" step="0.05" /></label>
               <label class="lbl">Outline color <span class="autoc"><input type="color" data-k="accent" /><label class="check"><input type="checkbox" data-auto="accent" /> card color</label></span></label>
               <label class="lbl">Outline width <input type="range" data-k="outline" min="0" max="12" step="1" /></label>
+              <label class="lbl">Frame body (Classic layout) <span class="autoc"><input type="color" data-k="bodyColor" /><label class="check"><input type="checkbox" data-auto="bodyColor" /> from outline</label></span></label>
+            </div>
+            <div class="row">
+              <label class="file btn ghost">Match a card image…<input type="file" id="fMatchFile" accept="image/*" hidden /></label>
+              <span class="hint small">Builds a preset from a card's border, bars, text box and colors.</span>
             </div>
           </details>
 

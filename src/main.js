@@ -7,6 +7,7 @@ import { MODELS, buildPrompt, detectServer } from './gemini.js';
 import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl, listOpenRouterModels, startOpenRouterLogin, finishOpenRouterLogin } from './providers.js';
 import { renderFace, renderBack, W, H, DEFAULT_FRAME, FRAME_PRESETS } from './render.js';
 import { buildPdf } from './pdf.js';
+import { matchFrame } from './frameMatch.js';
 import * as store from './store.js';
 import { saveBlob, readFileAsDataURL, downscale, isNative } from './files.js';
 
@@ -215,43 +216,51 @@ $('#cvFiles').addEventListener('change', e => {
   $('#cvFileNames').textContent = cvFiles.map(f => f.name).join(', ');
   $('#cvSplit').disabled = !cvFiles.length;
 });
+let cvPageCache = { sig: '', pages: [] };
 $('#cvSplit').addEventListener('click', async () => {
   if (cvBusy) return;
   cvBusy = true; $('#cvSplit').disabled = true; cvStop = false;
-  const rows = +$('#cvRows').value, cols = +$('#cvCols').value, bleed = +$('#cvBleed').value, dpi = +$('#cvDpi').value;
+  const rows = +$('#cvRows').value, cols = +$('#cvCols').value, bleed = +$('#cvBleed').value, dpi = +$('#cvDpi').value, edge = +$('#cvEdge').value;
   const pagesBox = $('#cvPages'); pagesBox.innerHTML = '';
   let added = 0; const warns = [];
   try {
-    for (const file of cvFiles) {
-      const pages = await loadPages(file, { dpi, onProgress: m => cvStatus(m) });
-      for (const page of pages) {
-        const grid = detectGrid(page.canvas, { rows, cols });
-        if (grid.warn) warns.push(`${page.label}: ${grid.warn}`);
-        // thumbnail with the detected grid drawn on it
-        const th = document.createElement('canvas');
-        const sc = 170 / page.canvas.height;
-        th.width = page.canvas.width * sc; th.height = 170;
-        const tc = th.getContext('2d'); tc.drawImage(page.canvas, 0, 0, th.width, th.height);
-        tc.strokeStyle = '#e0457b'; tc.lineWidth = 1.5;
-        grid.cells.forEach(c => tc.strokeRect(c.x * sc, c.y * sc, c.w * sc, c.h * sc));
-        th.title = `${page.label} — ${grid.rows}×${grid.cols}`;
-        pagesBox.appendChild(th);
-        for (const cell of grid.cells) {
-          cvStatus(`Upscaling card ${added + 1} (${page.label})…`);
-          const up = await upscaleCard(cropCell(page, cell, bleed));
-          cv.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), img: up.toDataURL('image/jpeg', 0.93), source: page.label,
-            name: '', card: null, score: null, mode: 'original', crop: 'standard', status: 'new' });
-          added++;
-        }
-        page.canvas.width = page.canvas.height = 0; // free memory
+    // reuse already-rendered pages so changing the grid/edge settings re-splits instantly
+    const sig = cvFiles.map(f => `${f.name}:${f.size}:${f.lastModified}`).join('|') + `@${dpi}`;
+    if (cvPageCache.sig !== sig) {
+      const pages = [];
+      for (const file of cvFiles) pages.push(...await loadPages(file, { dpi, onProgress: m => cvStatus(m) }));
+      cvPageCache = { sig, pages };
+    }
+    const labels = new Set(cvPageCache.pages.map(pg => pg.label));
+    const before = cv.length;
+    cv = cv.filter(e => !labels.has(e.source));   // re-splitting replaces cards from the same pages
+    const replaced = before - cv.length;
+    for (const page of cvPageCache.pages) {
+      const grid = detectGrid(page.canvas, { rows, cols, dpi: page.dpi, bleed, edge });
+      if (grid.warn) warns.push(`${page.label}: ${grid.warn}`);
+      const th = document.createElement('canvas');
+      const sc = 170 / page.canvas.height;
+      th.width = page.canvas.width * sc; th.height = 170;
+      const tc = th.getContext('2d'); tc.drawImage(page.canvas, 0, 0, th.width, th.height);
+      tc.strokeStyle = '#e0457b'; tc.lineWidth = 1.5;
+      grid.cells.forEach(c => tc.strokeRect(c.x * sc, c.y * sc, c.w * sc, c.h * sc));
+      th.title = `${page.label} — ${grid.rows}×${grid.cols}`;
+      pagesBox.appendChild(th);
+      for (const cell of grid.cells) {
+        cvStatus(`Upscaling card ${added + 1} (${page.label})…`);
+        const up = await upscaleCard(cropCell(page, cell, bleed));
+        cv.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), img: up.toDataURL('image/jpeg', 0.93), source: page.label,
+          name: '', card: null, score: null, mode: 'original', crop: 'standard', status: 'new' });
+        added++;
       }
     }
     await cvSave(); renderCvList();
-    cvStatus(`Split ${added} card(s) from ${cvFiles.length} file(s).${warns.length ? '\n' + warns.join('\n') : ''}`, warns.length > 0);
+    cvStatus(`Split ${added} card(s) from ${cvFiles.length} file(s)${replaced ? ` (replaced ${replaced} from an earlier split)` : ''}. Pink boxes show each crop — change Edge adjust and split again if a border is cut.${warns.length ? '\n' + warns.join('\n') : ''}`, warns.length > 0);
     if ($('#cvAutoRead').checked && added) await cvReadAll();
   } catch (err) { cvStatus('Could not split: ' + err.message, true); }
   finally { cvBusy = false; $('#cvSplit').disabled = !cvFiles.length; }
 });
+$('#cvClear').addEventListener('click', () => { cvPageCache = { sig: '', pages: [] }; });
 
 function cvTile(e) {
   const miss = e.missing?.length ? ` title="Not found on the card: ${esc(e.missing.join(', '))}"` : '';
@@ -270,7 +279,7 @@ function cvTile(e) {
       <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${st}</div>${missLine}
       <select data-act="mode">${Object.entries(MODE_LABEL).map(([k, v]) => `<option value="${k}" ${e.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <select data-act="crop" ${e.mode === 'rebuild' ? '' : 'hidden'}>${Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}" ${e.crop === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
-      <div class="mini"><button class="btn ghost" data-act="result">${e.showResult ? 'Show original' : 'Show result'}</button><button class="btn ghost" data-act="read">Re-read</button></div>
+      <div class="mini"><button class="btn ghost" data-act="result">${e.showResult ? 'Show original' : 'Show result'}</button><button class="btn ghost" data-act="read">Re-read</button><button class="btn ghost" data-act="match" title="Make a Frame preset from this card's border and colors">Match frame</button></div>
     </div>
     <button class="x" data-act="remove" aria-label="Remove card">×</button>
   </div>`;
@@ -346,8 +355,17 @@ $('#cvList').addEventListener('change', async ev => {
   cvSave(); updateCvTile(e);
 });
 $('#cvList').addEventListener('click', async ev => {
-  const el = ev.target.closest('[data-act]'); if (!el || !['toggle', 'result', 'read', 'remove'].includes(el.dataset.act)) return;
+  const el = ev.target.closest('[data-act]'); if (!el || !['toggle', 'result', 'read', 'remove', 'match'].includes(el.dataset.act)) return;
   const e = cv.find(x => x.id === el.closest('.cv-item').dataset.id); if (!e) return;
+  if (el.dataset.act === 'match') {
+    const name = await matchAndSave(await urlToCanvas(e.img), `Matched · ${e.card?.name || e.source || 'card'}`);
+    if (name) {
+      cv.forEach(x => { x.result = null; x.showResult = false; });
+      renderCvList();
+      cvStatus(`Saved frame preset “${name}” and switched to it. Cards set to Rebuild now use it — tap “Show result” to compare, or fine-tune it on the Frame tab.`);
+    }
+    return;
+  }
   if (el.dataset.act === 'remove') { cv = cv.filter(x => x !== e); cvSave(); renderCvList(); return; }
   if (el.dataset.act === 'read') { e.card = null; await cvReadOne(e); cvSave(); terminateOcr(); return; }
   // toggle original/result
@@ -808,6 +826,30 @@ $('#fImport').addEventListener('change', async e => {
 $('#fReset').addEventListener('click', () => setFrame({}));
 $('#fCard').addEventListener('change', e => { fview.i = +e.target.value; fview.fi = 0; renderFramePreview(); });
 $('#fFlip').addEventListener('click', () => { fview.fi = fview.fi ? 0 : 1; renderFramePreview(); });
+
+// Build a preset from a card image's border and colours, apply it, and save it.
+async function matchAndSave(sourceCanvas, defaultName) {
+  const { values, report } = matchFrame(sourceCanvas);
+  const previous = { ...frame };
+  frame = { ...frame, ...values };
+  frameChanged();
+  let name = (prompt(`Frame matched: ${report}\n\nName this preset to save it:`, defaultName.slice(0, 40)) || '').trim().slice(0, 40);
+  if (!name) { frame = previous; frameChanged(); return null; }
+  if (userPresets[name] && !confirm(`Replace your preset “${name}”?`)) { frame = previous; frameChanged(); return null; }
+  userPresets[name] = { ...frame };
+  LS.set('frame-user-presets', userPresets);
+  renderPresetButtons();
+  if (document.querySelector('#tab-frame.active')) { fillFontSelects(); syncFrameControls(); }
+  return name;
+}
+$('#fMatchFile').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  try {
+    const c = await urlToCanvas(await readFileAsDataURL(file));
+    const name = await matchAndSave(c, `Matched · ${file.name.replace(/\.[^.]+$/, '')}`);
+    if (name) { fillFontSelects(); syncFrameControls(); }
+  } catch (err) { alert('Could not read that image: ' + err.message); }
+});
 
 // custom fonts
 async function loadUserFonts() {

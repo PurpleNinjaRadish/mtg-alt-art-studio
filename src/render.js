@@ -158,6 +158,7 @@ export const DEFAULT_FRAME = {
   textureStrength: 0.35,
   accent: 'auto',             // outline colour: auto = card colour
   outline: 4,
+  bodyColor: 'auto',          // classic layout frame body: auto = darkened outline colour
   // bars
   barStyle: 'flat',           // flat | gradient | glass | metal
   barColor: '#0c0c10',
@@ -528,8 +529,10 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
   let tpY, panelH, fit, tyY;
 
   if (classic) {
-    ctx.save(); rr(ctx, ax, ay, aw, ah, 18); ctx.fillStyle = accent; ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill(); ctx.restore();
+    ctx.save(); rr(ctx, ax, ay, aw, ah, 18);
+    if (f.bodyColor === 'auto') { ctx.fillStyle = accent; ctx.fill(); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill(); }
+    else { ctx.fillStyle = f.bodyColor; ctx.fill(); }
+    ctx.restore();
     applyTexture(ctx, f.texture, f.textureStrength, () => rr(ctx, ax, ay, aw, ah, 18));
     panelH = H * (Math.min(f.boxHeight, 40) / 100);
     tpY = bottom - panelH;

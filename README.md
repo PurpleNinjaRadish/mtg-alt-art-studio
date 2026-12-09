@@ -24,14 +24,15 @@ Cards use an original frame marked "Playtest proxy · not for sale". They're for
 
 The **Convert** tab turns PDF pages or images of cards (from Gemini, MPCFill or elsewhere) back into individual print-ready cards:
 
-1. **Split:** it auto-detects the card grid (cards that touch, gaps, crop marks) and lets you set rows, columns, MPC/⅛″ bleed trim and PDF render quality.
+1. **Split:** it auto-detects the card grid (cards that touch, gaps, crop marks) and keeps each card's full border, even white borders on a white page, by solving the true card size and gap from the layout. You can set rows, columns, MPC/⅛″ bleed trim, edge adjustment and PDF render quality; changing a setting re-splits instantly.
 2. **Upscale:** each card is resized to 63×88 mm at 300 DPI with sharpening.
 3. **Read & match:** OCR runs on the device (Tesseract, bundled for offline use). Cards are matched on Scryfall by name, and the text-match score lists any words that differ. Unmatched names autocomplete from Scryfall.
 4. **Choose per card:**
    - **Rebuild with Scryfall text** keeps the card's art and re-typesets it in your Frame style with exact Scryfall text. This is the default whenever the text doesn't fully match.
    - **Keep original** prints the upscaled card as is.
    - **AI fix text** asks your image AI to redraw the card with the correct text, then re-checks it.
-5. **Use them:** add them to your deck for the duplex Print PDF, or download a ZIP of individual 300 DPI card images.
+5. **Match frame:** tap it on any converted card, or use *Match a card image…* on the Frame tab. It measures the card's border width and color, frame body, name/type bars, text box, outline and text colors, then saves them as a Frame preset, so rebuilt cards keep the original's look. Fonts aren't detected; pick the closest one on the Frame tab.
+6. **Use them:** add them to your deck for the duplex Print PDF, or download a ZIP of individual 300 DPI card images.
 
 Every exported card carries a small "playtest proxy · not for sale" mark.
 
