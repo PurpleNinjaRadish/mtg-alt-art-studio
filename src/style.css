@@ -76,3 +76,6 @@ dialog::backdrop { background: rgba(0,0,0,.7); }
   .style-preview { width: 100%; }
 }
 [hidden] { display: none !important; }
+.card-box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 10px; margin-top: 10px; }
+.badge { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: var(--panel2); color: var(--muted); }
+#orPaste input { flex: 1; min-width: 180px; }

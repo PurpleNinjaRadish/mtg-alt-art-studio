@@ -9,10 +9,12 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(fileURLToPath(new URL('../dist', import.meta.url)));
 const PORT = +process.env.PORT || 8080;
 const KEY = process.env.GEMINI_API_KEY || '';
+const OPENAI_KEY = process.env.OPENAI_API_KEY || '';
+const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || '';
 const TOKEN = process.env.STUDIO_TOKEN || '';            // optional access code
 const MAX_BODY = 25 * 1024 * 1024;
 const RATE = +process.env.RATE_PER_MIN || 30;            // image requests per minute per IP
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const MODEL_OK = /^gemini-[a-z0-9.\-]*(image|nano-banana)[a-z0-9.\-]*$/;
 
 const MIME = {
@@ -30,7 +32,7 @@ function limited(ip) {
 
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Studio-Token');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Studio-Token, X-Title');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
 }
 function json(res, code, obj) {
@@ -42,6 +44,32 @@ async function readBody(req) {
   const chunks = []; let size = 0;
   for await (const c of req) { size += c.length; if (size > MAX_BODY) throw Object.assign(new Error('Request too large'), { code: 413 }); chunks.push(c); }
   return Buffer.concat(chunks);
+}
+
+function gate(req, res) {
+  if (TOKEN && req.headers['x-studio-token'] !== TOKEN) { json(res, 401, { error: { message: 'Wrong or missing server access code.' } }); return false; }
+  const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
+  if (req.method === 'POST' && limited(ip)) { json(res, 429, { error: { message: 'Too many art requests — slow down a little.' } }); return false; }
+  return true;
+}
+
+// Pass a request through to OpenAI / OpenRouter with the server's key.
+async function forward(req, res, url, key, name) {
+  if (!key) return json(res, 503, { error: { message: `${name} key is not set on the server.` } });
+  if (!gate(req, res)) return;
+  let body;
+  try { body = req.method === 'POST' ? await readBody(req) : undefined; }
+  catch (e) { return json(res, e.code || 400, { error: { message: e.message } }); }
+  const headers = { Authorization: `Bearer ${key}` };
+  if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
+  if (name === 'OpenRouter') { headers['X-Title'] = 'MTG Alt-Art Deck Studio'; }
+  try {
+    const r = await fetch(url, { method: req.method, headers, body });
+    res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') || 'application/json' });
+    res.end(Buffer.from(await r.arrayBuffer()));
+  } catch (e) {
+    json(res, 502, { error: { message: `Could not reach ${name}: ` + e.message } });
+  }
 }
 
 async function proxyGemini(req, res, model) {
@@ -84,7 +112,14 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/api/')) {
     cors(res);
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, tokenRequired: !!TOKEN });
+    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, tokenRequired: !!TOKEN });
+    const oa = pathname.match(/^\/api\/openai\/(images\/(?:generations|edits))$/);
+    if (oa && req.method === 'POST') return forward(req, res, `https://api.openai.com/v1/${oa[1]}`, OPENAI_KEY, 'OpenAI');
+    const or = pathname.match(/^\/api\/openrouter\/(images|images\/models|models|chat\/completions)$/);
+    if (or && (req.method === 'POST' || req.method === 'GET')) {
+      const qs = new URL(req.url, 'http://x').search;
+      return forward(req, res, `https://openrouter.ai/api/v1/${or[1]}${qs}`, OPENROUTER_KEY, 'OpenRouter');
+    }
     const m = pathname.match(/^\/api\/gemini\/([^/]+)$/);
     if (m && req.method === 'POST') return proxyGemini(req, res, decodeURIComponent(m[1]));
     return json(res, 404, { error: { message: 'Unknown API route' } });
@@ -93,4 +128,4 @@ const server = http.createServer(async (req, res) => {
   return serveStatic(req, res, pathname);
 });
 
-server.listen(PORT, () => console.log(`Alt-Art Studio on :${PORT} · Gemini key ${KEY ? 'set' : 'MISSING'}${TOKEN ? ' · access code on' : ''}`));
+server.listen(PORT, () => console.log(`Alt-Art Studio on :${PORT} · keys: Gemini ${KEY ? '✓' : '–'} OpenAI ${OPENAI_KEY ? '✓' : '–'} OpenRouter ${OPENROUTER_KEY ? '✓' : '–'}${TOKEN ? ' · access code on' : ''}`));

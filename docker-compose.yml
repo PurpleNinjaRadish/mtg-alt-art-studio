@@ -5,7 +5,9 @@ services:
     ports:
       - "8080:8080"
     environment:
-      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       STUDIO_TOKEN: ${STUDIO_TOKEN:-}
       RATE_PER_MIN: ${RATE_PER_MIN:-30}
     restart: unless-stopped

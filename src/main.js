@@ -6,7 +6,8 @@ import '@fontsource/eb-garamond/700.css';
 import './style.css';
 import { parseDecklist, countCards } from './deck.js';
 import { lookupDeck } from './scryfall.js';
-import { MODELS, generateArt, buildPrompt, detectServer } from './gemini.js';
+import { MODELS, buildPrompt, detectServer } from './gemini.js';
+import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl, listOpenRouterModels, startOpenRouterLogin, finishOpenRouterLogin } from './providers.js';
 import { renderFace, renderBack, W, H } from './render.js';
 import { buildPdf } from './pdf.js';
 import * as store from './store.js';
@@ -21,7 +22,7 @@ const LS = {
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { console.warn('storage', e); } },
 };
 const settings = Object.assign({
-  apiKey: '', serverBase: '', token: '', model: MODELS[0].id, stylePrompt: '', concurrency: 2,
+  apiKey: '', serverBase: '', token: '', provider: 'gemini', openaiKey: '', openrouterKey: '', oaModel: 'gpt-image-2', orModel: '', model: MODELS[0].id, stylePrompt: '', concurrency: 2,
   duplex: true, backMode: 'all', marks: true, gap: 0, offX: 0, offY: 0, includeSide: false,
 }, LS.get('settings', {}));
 const saveSettings = () => LS.set('settings', settings);
@@ -96,18 +97,33 @@ function showTab(t) {
 }
 
 // ---------- connection ----------
+const PROVIDER_NAME = { gemini: 'Nano Banana', openrouter: 'OpenRouter', openai: 'OpenAI' };
+function ownKey(p = settings.provider) {
+  return p === 'openai' ? settings.openaiKey : p === 'openrouter' ? settings.openrouterKey : settings.apiKey;
+}
+function currentModel() {
+  return settings.provider === 'openai' ? settings.oaModel : settings.provider === 'openrouter' ? (settings.orModel || OPENROUTER_DEFAULTS[0]) : settings.model;
+}
 async function refreshConn() {
   const el = $('#conn');
+  const p = settings.provider, name = PROVIDER_NAME[p];
   let s = null, base = '';
   if (settings.serverBase) { base = settings.serverBase; s = await detectServer(base); }
   else if (!isNative() && location.protocol.startsWith('http')) { s = await detectServer(''); }
-  if (s && s.gemini && s.tokenRequired && !settings.token) conn = { useServer: false, base, ok: false, label: 'Server needs its access code' };
-  else if (s && s.gemini) conn = { useServer: true, base, ok: true, label: 'Server · Nano Banana ready' };
-  else if (settings.apiKey) conn = { useServer: false, base, ok: true, label: s ? 'Server has no key · using your key' : 'Using your Gemini key' };
-  else conn = { useServer: false, base, ok: false, label: s ? 'Server has no key — add one' : 'Add a Gemini key in ⚙' };
+  const serverHas = s && (s.providers ? s.providers[p] : (p === 'gemini' && s.gemini));
+  // An OpenRouter sign-in on this device wins over the server's key.
+  const preferOwn = p === 'openrouter' && settings.openrouterKey;
+  if (serverHas && !preferOwn && s.tokenRequired && !settings.token) conn = { useServer: false, base, ok: !!ownKey(), label: ownKey() ? `Using your ${name} key` : 'Server needs its access code' };
+  else if (serverHas && !preferOwn) conn = { useServer: true, base, ok: true, label: `Server · ${name} ready` };
+  else if (ownKey()) conn = { useServer: false, base, ok: true, label: p === 'openrouter' ? 'Signed in · OpenRouter' : `Using your ${name} key` };
+  else conn = { useServer: false, base, ok: false, label: p === 'openrouter' ? 'Sign in to OpenRouter (Style tab)' : `Add a ${name} key in ⚙` };
   el.textContent = conn.label;
   el.className = 'conn ' + (conn.ok ? 'ok' : 'bad');
   return conn;
+}
+function aiCtx(c) {
+  return { provider: settings.provider, model: currentModel(), useServer: c.useServer, serverBase: c.base, token: settings.token,
+    geminiKey: settings.apiKey, openaiKey: settings.openaiKey, openrouterKey: settings.openrouterKey };
 }
 
 // ---------- deck tab ----------
@@ -166,6 +182,55 @@ const modelSel = $('#model');
 modelSel.innerHTML = MODELS.map(m => `<option value="${m.id}">${esc(m.label)}</option>`).join('');
 modelSel.value = settings.model;
 modelSel.addEventListener('change', () => { settings.model = modelSel.value; saveSettings(); });
+// provider picker
+$('#provider').innerHTML = PROVIDERS.map(p => `<option value="${p.id}">${esc(p.label)}</option>`).join('');
+$('#provider').value = settings.provider;
+function showProvider() {
+  for (const p of PROVIDERS) $('#pv-' + p.id).hidden = p.id !== settings.provider;
+  const signed = !!settings.openrouterKey;
+  $('#orState').textContent = signed ? '✓ Signed in' : 'Not signed in';
+  $('#orState').className = 'badge ' + (signed ? 'ok' : '');
+  $('#orLogin').hidden = signed; $('#orLogout').hidden = !signed;
+  refreshConn();
+}
+$('#provider').addEventListener('change', () => { settings.provider = $('#provider').value; saveSettings(); showProvider(); if (settings.provider === 'openrouter') loadOrModels(); });
+$('#oaModels').innerHTML = OPENAI_MODELS.map(m => `<option value="${m}">`).join('');
+$('#oaModel').value = settings.oaModel;
+$('#oaModel').addEventListener('change', e => { settings.oaModel = e.target.value.trim() || OPENAI_MODELS[0]; saveSettings(); });
+function fillOrModels(ids) {
+  const sel = $('#orModel');
+  if (!settings.orModel || !ids.includes(settings.orModel)) {
+    settings.orModel = ids.find(i => /nano-banana/i.test(i)) || ids.find(i => /gemini.*image/i.test(i)) || ids[0];
+    saveSettings();
+  }
+  sel.innerHTML = ids.map(i => `<option value="${esc(i)}">${esc(i)}${/nano-banana|gemini.*image/i.test(i) ? '  (Nano Banana)' : ''}</option>`).join('');
+  sel.value = settings.orModel;
+}
+async function loadOrModels() {
+  fillOrModels(LS.get('or-models', OPENROUTER_DEFAULTS));
+  const c = await refreshConn();
+  const ids = await listOpenRouterModels(aiCtx(c));
+  LS.set('or-models', ids); fillOrModels(ids);
+}
+$('#orModel').addEventListener('change', e => { settings.orModel = e.target.value; saveSettings(); });
+$('#orRefresh').addEventListener('click', loadOrModels);
+$('#orLogin').addEventListener('click', async () => {
+  try {
+    const mode = await startOpenRouterLogin();
+    if (mode === 'paste') { $('#orPaste').hidden = false; $('#orCode').focus(); }
+  } catch (e) { alert('Could not start sign-in: ' + e.message); }
+});
+async function completeOr(code) {
+  try {
+    settings.openrouterKey = await finishOpenRouterLogin(code);
+    settings.provider = 'openrouter'; $('#provider').value = 'openrouter';
+    saveSettings(); $('#openrouterKey').value = settings.openrouterKey;
+    $('#orPaste').hidden = true; $('#orCode').value = '';
+    showProvider(); loadOrModels();
+  } catch (e) { alert('Sign-in failed: ' + e.message); }
+}
+$('#orCodeGo').addEventListener('click', () => $('#orCode').value.trim() && completeOr($('#orCode').value));
+$('#orLogout').addEventListener('click', () => { settings.openrouterKey = ''; saveSettings(); $('#openrouterKey').value = ''; showProvider(); });
 $('#stylePrompt').value = settings.stylePrompt;
 $('#stylePrompt').addEventListener('input', e => { settings.stylePrompt = e.target.value; saveSettings(); });
 function showStyle() {
@@ -235,12 +300,12 @@ async function generateOne(i, fi) {
   const d = deck[i]; const key = artKey(d.card, fi);
   if (busy.has(key)) return;
   const c = await refreshConn();
-  if (!c.ok) throw new Error('No Gemini access — add a key or server in ⚙ Settings.');
+  if (!c.ok) throw new Error(`No ${PROVIDER_NAME[settings.provider]} access — ${settings.provider === 'openrouter' ? 'sign in on the Style tab' : 'add a key or server in ⚙ Settings'}.`);
   busy.add(key); errors.delete(key); refreshTile(i); updateArtStatus();
   try {
     const prompt = buildPrompt(d.card.faces[fi], d.card, settings.stylePrompt, extras[key], !!styleRef);
-    const raw = await generateArt({ prompt, refImage: styleRef, model: settings.model, apiKey: settings.apiKey, serverBase: c.base, useServer: c.useServer, token: settings.token });
-    const img = await downscale(raw, 1400, 'image/jpeg', 0.92);
+    const raw = await generateImage({ prompt, refImage: styleRef }, aiCtx(c));
+    const img = await downscale(await toDataUrl(raw), 1400, 'image/jpeg', 0.92);
     const rec = (await store.get(key)) || { versions: [], cur: 0 };
     rec.versions.push(img);
     if (rec.versions.length > 4) rec.versions.shift();
@@ -265,7 +330,7 @@ function pump() {
     const { i, fi, resolve } = pending.shift();
     running++;
     generateOne(i, fi).catch(e => {
-      if (/API key|PERMISSION|401|403|billing|quota|No Gemini/i.test(e.message)) { stopFlag = true; pending.length = 0; updateArtStatus('Stopped: ' + e.message); }
+      if (/API key|PERMISSION|401|403|billing|quota|credits|No (Nano Banana|OpenRouter|OpenAI) access|Unauthorized|Incorrect/i.test(e.message)) { stopFlag = true; pending.length = 0; updateArtStatus('Stopped: ' + e.message); }
     }).finally(() => { running--; resolve?.(); if (viewer.i === i) refreshViewer(); pump(); });
   }
   if (stopFlag && !running) { stopFlag = false; pending.length = 0; $('#genStop').hidden = true; }
@@ -403,6 +468,10 @@ $('#testPdf').addEventListener('click', () => makePdf(9));
 $('#serverBase').value = settings.serverBase;
 $('#apiKey').value = settings.apiKey;
 $('#token').value = settings.token;
+$('#openaiKey').value = settings.openaiKey;
+$('#openrouterKey').value = settings.openrouterKey;
+$('#openaiKey').addEventListener('change', e => { settings.openaiKey = e.target.value.trim(); saveSettings(); refreshConn(); });
+$('#openrouterKey').addEventListener('change', e => { settings.openrouterKey = e.target.value.trim(); saveSettings(); showProvider(); });
 $('#token').addEventListener('change', e => { settings.token = e.target.value.trim(); saveSettings(); });
 $('#serverBase').addEventListener('change', e => { settings.serverBase = e.target.value.trim(); saveSettings(); refreshConn(); });
 $('#apiKey').addEventListener('change', e => { settings.apiKey = e.target.value.trim(); saveSettings(); refreshConn(); });
@@ -410,18 +479,31 @@ $('#testConn').addEventListener('click', async () => {
   const st = $('#settingsStatus'); st.className = 'status'; st.textContent = 'Checking…';
   const c = await refreshConn();
   if (!c.ok) { st.textContent = c.label; st.className = 'status err'; return; }
+  const p = settings.provider;
   try {
-    // cheap text-only ping against the image model's sibling endpoint is not available, so list models instead
     if (c.useServer) {
-      const r = await fetch(c.base.replace(/\/$/, '') + '/api/health'); const j = await r.json();
-      st.textContent = `Server OK · key configured: ${j.gemini ? 'yes' : 'no'} · version ${j.version}`;
-    } else {
+      const j = await (await fetch(c.base.replace(/\/$/, '') + '/api/health')).json();
+      const list = Object.entries(j.providers || { gemini: j.gemini }).filter(([, v]) => v).map(([k]) => PROVIDER_NAME[k]);
+      st.textContent = `Server OK · version ${j.version} · keys for: ${list.join(', ') || 'none'}`;
+    } else if (p === 'gemini') {
       const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': settings.apiKey } });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error?.message || r.status);
       const ids = (j.models || []).map(m => m.name.replace('models/', ''));
       const avail = MODELS.filter(m => ids.includes(m.id)).map(m => m.label);
       st.textContent = `Key works. Image models on this key: ${avail.length ? avail.join(', ') : 'none of the Nano Banana models were listed — check billing'}`;
+    } else if (p === 'openai') {
+      const r = await fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${settings.openaiKey}` } });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error?.message || r.status);
+      const ids = (j.data || []).map(m => m.id).filter(i => i.startsWith('gpt-image'));
+      st.textContent = `OpenAI key works. Image models: ${ids.join(', ') || 'none listed — your org may need verification for GPT Image'}`;
+    } else {
+      const r = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${settings.openrouterKey}` } });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error?.message || r.status);
+      const d = j.data || {};
+      st.textContent = `Signed in to OpenRouter${d.label ? ` (${d.label})` : ''}.${d.limit_remaining != null ? ` Credit left on this key: $${Number(d.limit_remaining).toFixed(2)}.` : ''}`;
     }
   } catch (e) { st.textContent = 'Connection failed: ' + e.message; st.className = 'status err'; }
 });
@@ -437,6 +519,13 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
   styleRef = (await store.get('styleRef')) || null;
   backImage = (await store.get('backImage')) || null;
   showStyle();
-  refreshConn();
+  showProvider();
+  const q = new URLSearchParams(location.search);
+  if (q.get('code') && localStorage.getItem('or-pkce')) {
+    history.replaceState(null, '', location.pathname);
+    showTab('style');
+    await completeOr(q.get('code'));
+  }
+  if (settings.provider === 'openrouter') loadOrModels();
   showBack();
 })();

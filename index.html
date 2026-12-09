@@ -47,9 +47,38 @@
           <label class="lbl">Style notes (optional)
             <textarea id="stylePrompt" rows="4" placeholder="e.g. moody oil painting, dramatic rim light, muted teal and amber palette"></textarea>
           </label>
-          <label class="lbl">Model
-            <select id="model"></select>
-          </label>
+          <div class="card-box">
+            <label class="lbl">Image AI
+              <select id="provider"></select>
+            </label>
+            <div id="pv-gemini" class="pv">
+              <label class="lbl">Model <select id="model"></select></label>
+              <p class="hint small">Uses the Docker server, or your Gemini key in ⚙ Settings.</p>
+            </div>
+            <div id="pv-openrouter" class="pv" hidden>
+              <div class="row">
+                <span id="orState" class="badge"></span>
+                <button id="orLogin" class="btn primary">Sign in with OpenRouter</button>
+                <button id="orLogout" class="btn ghost" hidden>Sign out</button>
+              </div>
+              <div id="orPaste" class="row" hidden>
+                <input type="text" id="orCode" placeholder="Paste the code OpenRouter shows you" autocomplete="off" />
+                <button id="orCodeGo" class="btn">Finish sign-in</button>
+              </div>
+              <label class="lbl">Model
+                <select id="orModel"></select>
+              </label>
+              <button id="orRefresh" class="btn ghost">Refresh model list</button>
+              <p class="hint small">Sign in with Google, GitHub or email at OpenRouter. Images are billed to your OpenRouter credits.</p>
+            </div>
+            <div id="pv-openai" class="pv" hidden>
+              <label class="lbl">Model
+                <input type="text" id="oaModel" list="oaModels" autocomplete="off" />
+                <datalist id="oaModels"></datalist>
+              </label>
+              <p class="hint small">Uses the Docker server, or your OpenAI key in ⚙ Settings.</p>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -116,6 +145,12 @@
         <input type="password" id="apiKey" autocomplete="off" placeholder="AIza…" />
       </label>
       <p class="hint small">Stored only on this device. Get one at aistudio.google.com; image models need billing enabled.</p>
+      <label class="lbl">OpenAI API key (only used when no server is connected)
+        <input type="password" id="openaiKey" autocomplete="off" placeholder="sk-…" />
+      </label>
+      <label class="lbl">OpenRouter key (filled in automatically when you sign in)
+        <input type="password" id="openrouterKey" autocomplete="off" placeholder="sk-or-…" />
+      </label>
       <div class="row">
         <button id="testConn" class="btn">Test connection</button>
         <button id="clearArt" class="btn danger">Delete all generated art</button>
