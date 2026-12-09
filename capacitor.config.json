@@ -1,0 +1,7 @@
+{
+  "appId": "io.github.purpleninjaradish.altartstudio",
+  "appName": "Alt-Art Studio",
+  "webDir": "dist",
+  "android": { "allowMixedContent": true },
+  "server": { "androidScheme": "https", "cleartext": true }
+}

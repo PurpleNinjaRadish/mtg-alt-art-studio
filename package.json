@@ -1,0 +1,29 @@
+{
+  "name": "mtg-alt-art-studio",
+  "version": "1.0.0",
+  "description": "MTG Alt-Art Deck Studio: Scryfall-verified text, Nano Banana art, duplex print PDFs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "server": "node server/server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "android:sync": "npm run build && npx cap sync android"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/cli": "^8.6.3",
+    "vite": "^6.4.6"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
+    "@fontsource/cinzel": "^5.3.1",
+    "@fontsource/eb-garamond": "^5.3.1",
+    "jspdf": "^4.2.1"
+  },
+  "private": true,
+  "type": "module"
+}

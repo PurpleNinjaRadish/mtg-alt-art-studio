@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#121019" />
+  <title>MTG Alt-Art Deck Studio</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">✦</span> Alt-Art Deck Studio</div>
+    <div id="conn" class="conn" title="Art generation connection">…</div>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button data-tab="deck" class="active">1 · Deck</button>
+    <button data-tab="style">2 · Style</button>
+    <button data-tab="art">3 · Art</button>
+    <button data-tab="print">4 · Print</button>
+    <button data-tab="settings">⚙</button>
+  </nav>
+
+  <main>
+    <!-- DECK -->
+    <section id="tab-deck" class="tab active">
+      <h2>Decklist</h2>
+      <p class="hint">Paste a Moxfield export (or upload the .txt). Every name, cost, type line, rules text and P/T is checked against Scryfall before anything is printed.</p>
+      <textarea id="deckText" rows="12" spellcheck="false" placeholder="1 Atraxa, Praetors' Voice (2X2) 190&#10;1 Sol Ring&#10;10 Forest&#10;…"></textarea>
+      <div class="row">
+        <label class="file btn ghost">Upload .txt<input type="file" id="deckFile" accept=".txt,.dek,.csv,text/plain" hidden /></label>
+        <label class="check"><input type="checkbox" id="includeSide" /> Include sideboard</label>
+        <button id="checkDeck" class="btn primary">Check with Scryfall</button>
+      </div>
+      <div id="deckStatus" class="status"></div>
+      <div id="deckList" class="decklist"></div>
+    </section>
+
+    <!-- STYLE -->
+    <section id="tab-style" class="tab">
+      <h2>Style reference</h2>
+      <p class="hint">One locked image every card's art will match. Upload a painting, a screenshot of art you like, or a card you already made.</p>
+      <div class="style-row">
+        <div id="stylePreview" class="style-preview empty">No style image</div>
+        <div class="style-controls">
+          <label class="file btn">Choose image<input type="file" id="styleFile" accept="image/*" hidden /></label>
+          <button id="styleClear" class="btn ghost">Remove</button>
+          <label class="lbl">Style notes (optional)
+            <textarea id="stylePrompt" rows="4" placeholder="e.g. moody oil painting, dramatic rim light, muted teal and amber palette"></textarea>
+          </label>
+          <label class="lbl">Model
+            <select id="model"></select>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- ART -->
+    <section id="tab-art" class="tab">
+      <div class="art-head">
+        <h2>Art</h2>
+        <div class="row">
+          <button id="genMissing" class="btn primary">Generate missing art</button>
+          <button id="genStop" class="btn ghost" hidden>Stop</button>
+          <label class="check">Parallel <select id="concurrency"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+        </div>
+      </div>
+      <div id="artStatus" class="status"></div>
+      <div id="grid" class="grid"></div>
+    </section>
+
+    <!-- PRINT -->
+    <section id="tab-print" class="tab">
+      <h2>Print sheet</h2>
+      <p class="hint">US Letter, 3×3 cards at 63×88 mm, 300 DPI art. Print at 100% / “Actual size”.</p>
+      <div class="opts">
+        <label class="check"><input type="checkbox" id="duplex" checked /> Duplex back pages (mirrored for long-edge flip)</label>
+        <label class="lbl">Backs
+          <select id="backMode">
+            <option value="all">Card back on every card (double-faced cards get their back face)</option>
+            <option value="dfc">Only double-faced cards (others blank)</option>
+          </select>
+        </label>
+        <div class="row">
+          <div id="backPreview" class="back-preview"></div>
+          <div>
+            <label class="file btn ghost">Custom card back<input type="file" id="backFile" accept="image/*" hidden /></label>
+            <button id="backClear" class="btn ghost">Use default back</button>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="marks" checked /> Corner crop marks</label>
+        <div class="row nums">
+          <label class="lbl">Gap between cards (mm)<input type="number" id="gap" min="0" max="3" step="0.5" value="0" /></label>
+          <label class="lbl">Back shift X (mm)<input type="number" id="offX" step="0.1" value="0" /></label>
+          <label class="lbl">Back shift Y (mm)<input type="number" id="offY" step="0.1" value="0" /></label>
+        </div>
+        <p class="hint small">If backs print slightly off, measure the shift on a test sheet and enter it above.</p>
+      </div>
+      <div class="row">
+        <button id="buildPdf" class="btn primary">Build PDF</button>
+        <button id="testPdf" class="btn ghost">Test sheet (first 9)</button>
+      </div>
+      <div id="printStatus" class="status"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="tab-settings" class="tab">
+      <h2>Settings</h2>
+      <label class="lbl">Studio server URL (Docker)
+        <input type="url" id="serverBase" placeholder="http://192.168.1.20:8080 — leave empty when the app is served by the container" />
+      </label>
+      <label class="lbl">Server access code (if the server sets STUDIO_TOKEN)
+        <input type="password" id="token" autocomplete="off" />
+      </label>
+      <p class="hint small">When a server with a Gemini key is reachable, art requests go through it and no key is needed here.</p>
+      <label class="lbl">Gemini API key (only used when no server is connected)
+        <input type="password" id="apiKey" autocomplete="off" placeholder="AIza…" />
+      </label>
+      <p class="hint small">Stored only on this device. Get one at aistudio.google.com; image models need billing enabled.</p>
+      <div class="row">
+        <button id="testConn" class="btn">Test connection</button>
+        <button id="clearArt" class="btn danger">Delete all generated art</button>
+        <button id="clearCache" class="btn ghost">Clear Scryfall cache</button>
+      </div>
+      <div id="settingsStatus" class="status"></div>
+      <p class="hint small footer-note">Card text from <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>. Not affiliated with Scryfall or Wizards of the Coast. Prints are playtest proxies, not for sale.</p>
+    </section>
+  </main>
+
+  <dialog id="viewer">
+    <div class="viewer-body">
+      <img id="viewerImg" alt="Card preview" />
+      <div class="viewer-side">
+        <h3 id="viewerName"></h3>
+        <a id="viewerLink" target="_blank" rel="noopener">View on Scryfall ↗</a>
+        <label class="lbl">Direction for this card's art
+          <textarea id="viewerExtra" rows="3" placeholder="e.g. close-up portrait, stormy sky, she holds a glowing staff"></textarea>
+        </label>
+        <div class="row">
+          <button id="vReroll" class="btn primary">Reroll art</button>
+          <button id="vPrev" class="btn ghost">‹</button><span id="vVer"></span><button id="vNext" class="btn ghost">›</button>
+        </div>
+        <div class="row">
+          <label class="file btn ghost">Use my own art<input type="file" id="vUpload" accept="image/*" hidden /></label>
+          <button id="vFlip" class="btn ghost" hidden>Show other face</button>
+          <button id="vPng" class="btn ghost">Save PNG</button>
+        </div>
+        <div id="vStatus" class="status"></div>
+        <button id="vClose" class="btn">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
