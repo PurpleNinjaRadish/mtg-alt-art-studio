@@ -99,3 +99,11 @@ input[type=range] { width: 100%; accent-color: var(--gold); }
   .frame-preview .row { flex-direction: column; align-items: stretch; flex: 1; }
   .grid2 { grid-template-columns: 1fr; }
 }
+.preset-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.row.tight { margin: 0; gap: 6px; }
+.row.tight .btn { padding: 6px 10px; font-size: 13px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; }
+.chip .x { background: transparent; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; padding: 0 4px; }
+#fUserPresets:empty, #fFontList:empty { display: none; }
+#fUserPresets .btn { border-color: #6b5a2a; }
+.val { float: right; color: var(--gold2); font-variant-numeric: tabular-nums; font-size: 13px; }

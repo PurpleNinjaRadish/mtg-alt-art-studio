@@ -1,4 +1,4 @@
-import { TITLE_FONTS, BODY_FONTS, loadFonts } from './fonts.js';
+import { TITLE_FONTS, BODY_FONTS, loadFonts, registerCustomFont, customFonts } from './fonts.js';
 import './style.css';
 import { parseDecklist, countCards } from './deck.js';
 import { lookupDeck } from './scryfall.js';
@@ -41,7 +41,7 @@ const artKey = (card, fi) => `art:${card.oracle_id || card.id}:${fi}`;
 const canvas = document.createElement('canvas');
 let renderChain = Promise.resolve();
 function ensureFonts() {
-  return Promise.all([loadFonts(frame.titleFont, frame.bodyFont), loadFonts('Cinzel', 'EB Garamond')]);
+  return Promise.all([loadFonts(frame.titleFont, frame.bodyFont, frame.typeFont), loadFonts('Cinzel', 'EB Garamond')]);
 }
 function serialized(fn) {
   const p = renderChain.then(fn, fn);
@@ -398,19 +398,48 @@ $('#vClose').addEventListener('click', () => dlg.close());
 dlg.addEventListener('close', () => { viewer.i = -1; });
 
 // ---------- frame tab ----------
-$('#fTitleFont').innerHTML = TITLE_FONTS.map(f => `<option value="${esc(f.family)}" style="font-family:'${esc(f.family)}'">${esc(f.label)}</option>`).join('');
-$('#fBodyFont').innerHTML = BODY_FONTS.map(f => `<option value="${esc(f.family)}" style="font-family:'${esc(f.family)}'">${esc(f.label)}</option>`).join('');
-$('#fPresets').innerHTML = Object.entries(FRAME_PRESETS).map(([k, p]) => `<button class="btn ghost" data-preset="${k}">${esc(p.label)}</button>`).join('');
+const AUTO_DEFAULTS = { textColor: '#1d1a14', boxColor: '#f1e4b8', accent: '#c9a227', typeColor: '#fbf7ec' };
+let userPresets = LS.get('frame-user-presets', {});
+let userFonts = []; // [{ name }]
+
+function fillFontSelects() {
+  const builtIn = [...new Map([...TITLE_FONTS, ...BODY_FONTS].map(f => [f.family, f])).values()];
+  const opt = f => `<option value="${esc(f)}" style="font-family:'${esc(f)}'">${esc(f)}</option>`;
+  document.querySelectorAll('#tab-frame .font-sel').forEach(sel => {
+    const same = sel.dataset.same ? `<option value="same">${esc(sel.dataset.same)}</option>` : '';
+    const mine = [...customFonts];
+    sel.innerHTML = same + `<optgroup label="Built-in">${builtIn.map(f => opt(f.family)).join('')}</optgroup>` +
+      (mine.length ? `<optgroup label="Your fonts">${mine.map(opt).join('')}</optgroup>` : '');
+    sel.value = frame[sel.dataset.k];
+  });
+}
+function renderPresetButtons() {
+  $('#fPresets').innerHTML = Object.entries(FRAME_PRESETS).map(([k, p]) => `<button class="btn ghost" data-preset="${k}">${esc(p.label)}</button>`).join('');
+  $('#fUserPresets').innerHTML = Object.keys(userPresets).map(n =>
+    `<span class="chip"><button class="btn ghost" data-upreset="${esc(n)}">★ ${esc(n)}</button><button class="x" data-del="${esc(n)}" title="Delete preset" aria-label="Delete ${esc(n)}">×</button></span>`).join('');
+}
+function renderFontList() {
+  $('#fFontList').innerHTML = userFonts.map(f =>
+    `<span class="chip"><span class="badge" style="font-family:'${esc(f.name)}';font-size:15px">${esc(f.name)}</span><button class="x" data-delfont="${esc(f.name)}" aria-label="Remove ${esc(f.name)}">×</button></span>`).join('');
+}
 const fview = { i: 0, fi: 0 };
+function showVal(el) {
+  let v = el.parentElement.querySelector('.val');
+  if (!v) { v = document.createElement('span'); v.className = 'val'; el.parentElement.insertBefore(v, el); }
+  const n = Number(el.value);
+  v.textContent = ['boxOpacity', 'barOpacity', 'textureStrength'].includes(el.dataset.k) ? `${Math.round(n * 100)}%`
+    : ['artZoom', 'artY', 'artX', 'boxHeight'].includes(el.dataset.k) ? `${n}%` : String(n);
+}
 function syncFrameControls() {
   document.querySelectorAll('#tab-frame [data-k]').forEach(el => {
     const k = el.dataset.k, v = frame[k];
     if (el.type === 'checkbox') el.checked = !!v;
-    else if (el.type === 'color') el.value = v === 'auto' ? (k === 'textColor' ? '#1d1a14' : k === 'boxColor' ? '#f1e4b8' : '#c9a227') : v;
+    else if (el.type === 'color') el.value = (v === 'auto' || v === 'same') ? (AUTO_DEFAULTS[k] || '#888888') : v;
     else el.value = String(v);
+    if (el.type === 'range') showVal(el);
   });
   document.querySelectorAll('#tab-frame [data-auto]').forEach(el => {
-    el.checked = frame[el.dataset.auto] === 'auto';
+    el.checked = frame[el.dataset.auto] === (el.dataset.autoValue || 'auto');
     el.closest('.autoc').querySelector('input[type=color]').disabled = el.checked;
   });
 }
@@ -421,26 +450,92 @@ function frameChanged() {
   clearTimeout(frameTimer);
   frameTimer = setTimeout(renderFramePreview, 90);
 }
+function setFrame(values) { frame = { ...DEFAULT_FRAME, ...values }; fillFontSelects(); syncFrameControls(); frameChanged(); }
 document.querySelectorAll('#tab-frame [data-k]').forEach(el => el.addEventListener('input', () => {
   const k = el.dataset.k;
   frame[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
+  if (el.type === 'range') showVal(el);
   frameChanged();
 }));
 document.querySelectorAll('#tab-frame [data-auto]').forEach(el => el.addEventListener('change', () => {
   const k = el.dataset.auto;
   const color = el.closest('.autoc').querySelector('input[type=color]');
-  frame[k] = el.checked ? 'auto' : color.value;
+  frame[k] = el.checked ? (el.dataset.autoValue || 'auto') : color.value;
   color.disabled = el.checked;
   frameChanged();
 }));
 $('#fPresets').addEventListener('click', e => {
-  const b = e.target.closest('[data-preset]'); if (!b) return;
-  frame = { ...DEFAULT_FRAME, ...FRAME_PRESETS[b.dataset.preset].values };
-  syncFrameControls(); frameChanged();
+  const b = e.target.closest('[data-preset]'); if (b) setFrame(FRAME_PRESETS[b.dataset.preset].values);
 });
-$('#fReset').addEventListener('click', () => { frame = { ...DEFAULT_FRAME }; syncFrameControls(); frameChanged(); });
+$('#fUserPresets').addEventListener('click', e => {
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    if (!confirm(`Delete preset “${del.dataset.del}”?`)) return;
+    delete userPresets[del.dataset.del]; LS.set('frame-user-presets', userPresets); renderPresetButtons(); return;
+  }
+  const b = e.target.closest('[data-upreset]'); if (b) setFrame(userPresets[b.dataset.upreset]);
+});
+$('#fSave').addEventListener('click', () => {
+  const name = (prompt('Name this preset:', 'My frame') || '').trim().slice(0, 40);
+  if (!name) return;
+  if (userPresets[name] && !confirm(`Replace your preset “${name}”?`)) return;
+  userPresets[name] = { ...frame }; LS.set('frame-user-presets', userPresets); renderPresetButtons();
+});
+$('#fExport').addEventListener('click', async () => {
+  const data = { app: 'mtg-alt-art-studio', kind: 'frame-presets', current: frame, presets: userPresets };
+  await saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'alt-art-frames.json');
+});
+$('#fImport').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  try {
+    const j = JSON.parse(await file.text());
+    const clean = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => k in DEFAULT_FRAME));
+    const incoming = j.presets || {};
+    for (const [n, v] of Object.entries(incoming)) userPresets[String(n).slice(0, 40)] = clean(v);
+    if (j.current) setFrame(clean(j.current));
+    LS.set('frame-user-presets', userPresets); renderPresetButtons();
+    alert(`Imported ${Object.keys(incoming).length} preset(s).`);
+  } catch (err) { alert('That file isn’t a frame preset export: ' + err.message); }
+});
+$('#fReset').addEventListener('click', () => setFrame({}));
 $('#fCard').addEventListener('change', e => { fview.i = +e.target.value; fview.fi = 0; renderFramePreview(); });
 $('#fFlip').addEventListener('click', () => { fview.fi = fview.fi ? 0 : 1; renderFramePreview(); });
+
+// custom fonts
+async function loadUserFonts() {
+  const list = (await store.get('user-fonts')) || [];
+  userFonts = [];
+  for (const f of list) {
+    try { await registerCustomFont(f.name, f.data); userFonts.push({ name: f.name }); } catch { /* skip broken font */ }
+  }
+  renderFontList(); fillFontSelects();
+}
+$('#fFontFile').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  const base = file.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[^\w\- ]+/g, ' ').trim().slice(0, 40) || 'My font';
+  let name = base, n = 2;
+  while (customFonts.has(name) || [...TITLE_FONTS, ...BODY_FONTS].some(f => f.family === name)) name = `${base} ${n++}`;
+  try {
+    const data = await file.arrayBuffer();
+    await registerCustomFont(name, data);
+    const list = (await store.get('user-fonts')) || [];
+    list.push({ name, data }); await store.set('user-fonts', list);
+    userFonts.push({ name }); renderFontList(); fillFontSelects();
+    alert(`Added “${name}”. Pick it in any font list above.`);
+  } catch (err) { alert('Could not read that font file: ' + err.message); }
+});
+$('#fFontList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-delfont]'); if (!b) return;
+  const name = b.dataset.delfont;
+  if (!confirm(`Remove the font “${name}” from this device?`)) return;
+  const list = ((await store.get('user-fonts')) || []).filter(f => f.name !== name);
+  await store.set('user-fonts', list);
+  userFonts = userFonts.filter(f => f.name !== name);
+  customFonts.delete(name);
+  for (const k of ['titleFont', 'bodyFont', 'typeFont']) if (frame[k] === name) frame[k] = DEFAULT_FRAME[k];
+  renderFontList(); fillFontSelects(); syncFrameControls(); frameChanged();
+});
+
 // sample card so the tab works before a deck is loaded
 const SAMPLE = { key: 'sample', entry: { qty: 1 }, card: { id: 'sample', oracle_id: 'sample', name: 'Sample Card', dfc: false, color_identity: ['G', 'W'],
   faces: [{ name: 'Verdant Sentinel', mana_cost: '{2}{G}{W}', type_line: 'Creature — Elf Knight', colors: ['G', 'W'], power: '3', toughness: '4',
@@ -448,7 +543,7 @@ const SAMPLE = { key: 'sample', entry: { qty: 1 }, card: { id: 'sample', oracle_
     flavor_text: 'The forest remembers every promise.' }] } };
 function previewItem() { return deck[fview.i] || SAMPLE; }
 function initFramePreview() {
-  syncFrameControls();
+  fillFontSelects(); renderPresetButtons(); syncFrameControls();
   $('#fCard').innerHTML = deck.length ? deck.map((d, i) => `<option value="${i}">${esc(d.card.name)}</option>`).join('') : '<option>Sample card</option>';
   if (fview.i >= deck.length) fview.i = 0;
   $('#fCard').value = String(fview.i);
@@ -573,6 +668,7 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
 
 // ---------- boot ----------
 (async () => {
+  await loadUserFonts();
   styleRef = (await store.get('styleRef')) || null;
   backImage = (await store.get('backImage')) || null;
   showStyle();

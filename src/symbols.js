@@ -7,6 +7,7 @@ export const DISC = {
   W: '#f0f2c0', U: '#b5cde3', B: '#aca29a', R: '#db8664', G: '#93b483', N: '#beb9b2',
 };
 
+export const symbolOpts = { shadow: true };
 const glyphs = new Map();
 let ready;
 export function loadSymbols() {
@@ -56,7 +57,7 @@ export function drawManaSymbol(ctx, code, cx, cy, d) {
   const parts = code.toUpperCase().split('/');
   ctx.save();
   // printed-card style shadow: a dark disc nudged down-left
-  disc(ctx, cx - d * 0.055, cy + d * 0.06, r, 'rgba(0,0,0,.85)');
+  if (symbolOpts.shadow) disc(ctx, cx - d * 0.055, cy + d * 0.06, r, 'rgba(0,0,0,.85)');
 
   const phyrexian = parts[parts.length - 1] === 'P';
   const colours = phyrexian ? parts.slice(0, -1) : parts;

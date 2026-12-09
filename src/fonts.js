@@ -41,16 +41,29 @@ export const BODY_FONTS = [
   { family: 'Inter', label: 'Inter (clean sans)' },
 ];
 
+// Fonts the user uploads (their own files) — registered at runtime.
+export const customFonts = new Set();
+export async function registerCustomFont(name, buffer) {
+  const face = new FontFace(name, buffer);
+  await face.load();
+  document.fonts.add(face);
+  customFonts.add(name);
+  return name;
+}
+
 export function titleWeight(family) {
+  if (customFonts.has(family)) return 400;
   return (TITLE_FONTS.find(f => f.family === family) || { weight: 700 }).weight;
 }
 export function bodyWeight(family) {
+  if (customFonts.has(family)) return 400;
   return (BODY_FONTS.find(f => f.family === family) || {}).weight || 400;
 }
 
-export function loadFonts(title, body) {
+export function loadFonts(title, body, type) {
   const tw = titleWeight(title), bw = bodyWeight(body);
   return Promise.all([
+    type && type !== 'same' ? document.fonts.load(`${titleWeight(type)} 30px "${type}"`) : null,
     document.fonts.load(`${tw} 40px "${title}"`),
     document.fonts.load(`${bw} 30px "${body}"`),
     document.fonts.load(`italic ${bw} 30px "${body}"`),

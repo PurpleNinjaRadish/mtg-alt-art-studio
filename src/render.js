@@ -7,7 +7,7 @@ export const W = Math.round(CARD_MM.w / 25.4 * DPI); // 744
 export const H = Math.round(CARD_MM.h / 25.4 * DPI); // 1039
 
 import { titleWeight, bodyWeight } from './fonts.js';
-import { drawManaSymbol, loadSymbols } from './symbols.js';
+import { drawManaSymbol, loadSymbols, symbolOpts } from './symbols.js';
 const TITLE_FONT = 'Cinzel';
 const BODY_FONT = '"EB Garamond"';
 
@@ -63,10 +63,10 @@ function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function cover(ctx, img, x, y, w, h) {
-  const s = Math.max(w / img.width, h / img.height);
+function cover(ctx, img, x, y, w, h, zoom = 1, focusY = 50, focusX = 50) {
+  const s = Math.max(w / img.width, h / img.height) * zoom;
   const iw = img.width * s, ih = img.height * s;
-  ctx.drawImage(img, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
+  ctx.drawImage(img, x + (w - iw) * (focusX / 100), y + (h - ih) * (focusY / 100), iw, ih);
 }
 
 // ---------- mana symbols ----------
@@ -148,35 +148,107 @@ export function costWidth(cost, d) {
 
 // ---------- frame options ----------
 export const DEFAULT_FRAME = {
+  // layout & border
   layout: 'fullart',          // fullart | classic | minimal
-  border: '#0b0b0d',          // outer border color
-  accent: 'auto',             // panel outline color: auto = card color
-  barColor: '#0c0c10',        // title & type bar fill
+  borderMode: 'solid',        // solid | card (tinted by card colour) | gradient (two colours)
+  border: '#0b0b0d',
+  border2: '#3a3a44',
+  borderWidth: 30,
+  texture: 'none',            // none | grain | stone | linen  (border & classic body)
+  textureStrength: 0.35,
+  accent: 'auto',             // outline colour: auto = card colour
+  outline: 4,
+  // bars
+  barStyle: 'flat',           // flat | gradient | glass | metal
+  barColor: '#0c0c10',
   barOpacity: 0.72,
+  barHeight: 74,
+  barRadius: 16,
+  // name
   titleFont: 'Cinzel',
   titleColor: '#fbf7ec',
   titleSize: 40,
-  boxColor: 'auto',           // text box fill: auto = card color tint
+  titleAlign: 'left',         // left | center
+  titleCase: 'normal',        // normal | upper
+  titleTracking: 0,           // letter spacing in px
+  titleEffect: 'none',        // none | shadow | glow | outline
+  // type line
+  typeFont: 'same',
+  typeSize: 32,
+  typeColor: 'same',
+  // text box
+  boxColor: 'auto',
   boxOpacity: 0.9,
   boxRadius: 16,
-  boxHeight: 46,              // max % of card height the text box may grow to
-  outline: 4,                 // panel outline width
+  boxHeight: 46,
+  boxStyle: 'single',         // single | double | none
+  boxPadding: 24,
+  boxTexture: 'none',         // none | paper | grain
+  // rules text
   bodyFont: 'EB Garamond',
   textColor: 'auto',
-  textSize: 36,               // starting size; shrinks to fit
+  textSize: 36,
   lineSpacing: 1.12,
-  align: 'left',              // left | center
+  paraSpacing: 0.32,
+  align: 'left',
   reminderItalic: true,
   showFlavor: true,
+  flavorDivider: true,
+  // mana & P/T
+  manaSize: 44,
+  symbolShadow: true,
+  statColor: '#16161a',
+  statTextColor: '#fbf7ec',
+  // art
+  artZoom: 100,
+  artY: 50,
+  artX: 50,
+  // footer
   footer: true,
+  footerColor: '#a7a39a',
 };
 
+// Original looks inspired by different eras and moods — not copies of any official frame.
 export const FRAME_PRESETS = {
   fullart: { label: 'Full art', values: {} },
   classic: { label: 'Classic window', values: { layout: 'classic', barOpacity: 0.95, boxOpacity: 1, boxRadius: 10 } },
-  minimal: { label: 'Minimal / borderless', values: { layout: 'minimal', border: '#000000', barOpacity: 0, boxOpacity: 0.55, boxColor: '#000000', textColor: '#f4f1ea', outline: 0, boxRadius: 12 } },
-  parchment: { label: 'Parchment', values: { layout: 'fullart', accent: '#8b6d4a', boxColor: '#efe3c4', boxOpacity: 0.96, barColor: '#3a2a18', barOpacity: 0.85, titleFont: 'Marcellus', bodyFont: 'Libre Baskerville', textSize: 32 } },
-  modern: { label: 'Modern clean', values: { layout: 'fullart', accent: '#ffffff', barColor: '#111111', barOpacity: 0.6, boxColor: '#ffffff', boxOpacity: 0.82, boxRadius: 24, outline: 2, titleFont: 'Inter', bodyFont: 'Inter', textSize: 32, titleSize: 36 } },
+  oldschool: { label: 'Old school', values: {
+    layout: 'classic', borderMode: 'card', borderWidth: 40, texture: 'stone', textureStrength: 0.5,
+    barStyle: 'flat', barColor: '#2a2118', barOpacity: 0.92, barHeight: 64, barRadius: 6, outline: 3,
+    titleFont: 'Libre Baskerville', titleSize: 34, typeSize: 27, titleColor: '#f3ead2',
+    boxColor: '#e9dfc6', boxOpacity: 1, boxRadius: 6, boxTexture: 'paper', bodyFont: 'Libre Baskerville', textSize: 30,
+    textColor: '#1d160d', statColor: '#2a2118', footerColor: '#d9cfb8' } },
+  gilded: { label: 'Gilded', values: {
+    borderMode: 'gradient', border: '#1a1206', border2: '#6b4f12', texture: 'grain', accent: '#d4af37', outline: 3,
+    barStyle: 'metal', barColor: '#8a6a1c', barOpacity: 0.95, titleFont: 'Cormorant Garamond', titleSize: 44, titleTracking: 1,
+    titleColor: '#fff6da', titleEffect: 'shadow', boxStyle: 'double', boxColor: '#f6edd3', boxOpacity: 0.94,
+    bodyFont: 'Cormorant Garamond', textSize: 38, statColor: '#5c430e' } },
+  gothic: { label: 'Gothic', values: {
+    border: '#050304', accent: '#8e1b22', texture: 'stone', barStyle: 'gradient', barColor: '#1a0d10', barOpacity: 0.92,
+    titleFont: 'Uncial Antiqua', titleColor: '#efe1d6', titleEffect: 'glow', titleSize: 38,
+    boxColor: '#160e10', boxOpacity: 0.86, textColor: '#eadbd2', bodyFont: 'EB Garamond', boxRadius: 4, statColor: '#3a0c12' } },
+  borderless: { label: 'Borderless', values: {
+    layout: 'minimal', borderWidth: 12, border: '#000000', barOpacity: 0, outline: 0, titleEffect: 'shadow',
+    boxColor: '#000000', boxOpacity: 0.55, textColor: '#f4f1ea', boxRadius: 12 } },
+  minimal: { label: 'Minimal', values: { layout: 'minimal', borderWidth: 18, border: '#000000', barOpacity: 0, boxOpacity: 0.55, boxColor: '#000000', textColor: '#f4f1ea', outline: 0, boxRadius: 12 } },
+  parchment: { label: 'Parchment', values: { accent: '#8b6d4a', boxColor: '#efe3c4', boxOpacity: 0.96, boxTexture: 'paper', barColor: '#3a2a18', barOpacity: 0.85, titleFont: 'Marcellus', bodyFont: 'Libre Baskerville', textSize: 32 } },
+  storybook: { label: 'Storybook', values: {
+    border: '#f3ead7', borderWidth: 26, accent: '#b48a5a', outline: 3, barStyle: 'flat', barColor: '#fdf8ee', barOpacity: 0.92,
+    titleColor: '#4a3222', titleFont: 'Lora', titleAlign: 'center', barRadius: 30, boxColor: '#fffaf0', boxOpacity: 0.93,
+    boxRadius: 30, bodyFont: 'Lora', align: 'center', textColor: '#3b2a1e', footerColor: '#8f7b66', statColor: '#b48a5a' } },
+  ink: { label: 'Ink sketch', values: {
+    border: '#f5f1e6', borderWidth: 24, texture: 'linen', textureStrength: 0.25, accent: '#1a1a1a', outline: 2,
+    barStyle: 'flat', barColor: '#f5f1e6', barOpacity: 0.95, titleColor: '#111111', titleFont: 'Cormorant Garamond', titleSize: 44,
+    boxColor: '#fbf9f3', boxOpacity: 0.95, boxStyle: 'double', boxRadius: 2, barRadius: 2, bodyFont: 'Cormorant Garamond', textSize: 37,
+    textColor: '#111111', statColor: '#f5f1e6', statTextColor: '#111111', footerColor: '#6d6a62', symbolShadow: false } },
+  neon: { label: 'Neon', values: {
+    border: '#05060a', accent: '#22e4ff', outline: 3, barStyle: 'glass', barColor: '#0a0f1e', barOpacity: 0.7,
+    titleFont: 'Inter', titleCase: 'upper', titleTracking: 2, titleSize: 34, titleEffect: 'glow', titleColor: '#e8fbff',
+    typeSize: 26, boxColor: '#0a0f1e', boxOpacity: 0.78, textColor: '#e8fbff', bodyFont: 'Inter', textSize: 31, boxRadius: 20, statColor: '#0a0f1e' } },
+  stainedglass: { label: 'Stained glass', values: {
+    borderMode: 'card', borderWidth: 34, texture: 'grain', outline: 8, accent: '#1c1c1c', barStyle: 'gradient', barOpacity: 0.85,
+    boxStyle: 'single', boxOpacity: 0.88, titleFont: 'Marcellus', bodyFont: 'Lora', boxRadius: 22, barRadius: 22 } },
+  modern: { label: 'Modern clean', values: { accent: '#ffffff', barColor: '#111111', barOpacity: 0.6, boxColor: '#ffffff', boxOpacity: 0.82, boxRadius: 24, outline: 2, titleFont: 'Inter', bodyFont: 'Inter', textSize: 32, titleSize: 36 } },
 };
 
 function hexA(hex, a) {
@@ -237,16 +309,16 @@ function layoutText(ctx, tokens, maxW, size, family, weight) {
   return { lines, symD, font };
 }
 
-function measureBlock(layout, size, ls) {
+function measureBlock(layout, size, ls, ps = 0.32) {
   let h = 0;
-  for (const l of layout.lines) h += l.br ? size * 0.32 : size * ls;
+  for (const l of layout.lines) h += l.br ? size * ps : size * ls;
   return h;
 }
 
-function drawLayout(ctx, layout, x, y, size, ink, ls, align, maxW) {
+function drawLayout(ctx, layout, x, y, size, ink, ls, align, maxW, ps = 0.32) {
   let cy = y;
   for (const l of layout.lines) {
-    if (l.br) { cy += size * 0.32; continue; }
+    if (l.br) { cy += size * ps; continue; }
     const base = cy + size * 0.85;
     const ox0 = align === 'center' ? x + (maxW - l.width) / 2 : x;
     for (const tk of l) {
@@ -282,11 +354,11 @@ function fitRules(ctx, face, f, textW, maxH, reserve) {
   let size = f.textSize, layout, flayout = null, h = 0;
   for (; size >= 14; size -= 1) {
     layout = layoutText(ctx, tokens, textW, size, f.bodyFont, bw);
-    h = measureBlock(layout, size, f.lineSpacing);
+    h = measureBlock(layout, size, f.lineSpacing, f.paraSpacing);
     flayout = null;
     if (flavor && size >= Math.min(25, f.textSize * 0.75)) {
       const fl = layoutText(ctx, flavor, textW, size * 0.92, f.bodyFont, bw);
-      const fh = measureBlock(fl, size * 0.92, f.lineSpacing) + size * 0.7;
+      const fh = measureBlock(fl, size * 0.92, f.lineSpacing, f.paraSpacing) + size * 0.7;
       if (h + fh + reserve <= maxH) { flayout = fl; h += fh; }
     }
     if (h + reserve <= maxH) break;
@@ -295,13 +367,15 @@ function fitRules(ctx, face, f, textW, maxH, reserve) {
 }
 
 function drawRules(ctx, fit, x, y, w, ink, accent, f) {
-  let cy = drawLayout(ctx, fit.layout, x, y, fit.size, ink, f.lineSpacing, f.align, w);
+  let cy = drawLayout(ctx, fit.layout, x, y, fit.size, ink, f.lineSpacing, f.align, w, f.paraSpacing);
   if (fit.flayout) {
     cy += fit.size * 0.25;
-    ctx.strokeStyle = accent; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(x + w * 0.15, cy); ctx.lineTo(x + w * 0.85, cy); ctx.stroke();
+    if (f.flavorDivider) {
+      ctx.strokeStyle = accent; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x + w * 0.15, cy); ctx.lineTo(x + w * 0.85, cy); ctx.stroke();
+    }
     cy += fit.size * 0.45;
-    drawLayout(ctx, fit.flayout, x, cy, fit.size * 0.92, ink, f.lineSpacing, f.align, w);
+    drawLayout(ctx, fit.flayout, x, cy, fit.size * 0.92, ink, f.lineSpacing, f.align, w, f.paraSpacing);
   }
 }
 
@@ -317,21 +391,114 @@ function shadowText(ctx, on) {
   else { ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0; }
 }
 
+function shade(hex, amt) { // amt -1..1: darken/lighten
+  const h = hex.replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+  const ch = v => Math.round(amt < 0 ? v * (1 + amt) : v + (255 - v) * amt);
+  return `rgb(${ch(n >> 16 & 255)},${ch(n >> 8 & 255)},${ch(n & 255)})`;
+}
+
+// Procedural textures, made once and reused as canvas patterns.
+const texCache = new Map();
+function texture(kind) {
+  if (texCache.has(kind)) return texCache.get(kind);
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const t = c.getContext('2d');
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  if (kind === 'grain' || kind === 'paper') {
+    const img = t.createImageData(256, 256);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = kind === 'paper' ? 200 + rnd() * 55 : rnd() * 255;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = kind === 'paper' ? 60 : 90;
+    }
+    t.putImageData(img, 0, 0);
+    if (kind === 'paper') for (let i = 0; i < 40; i++) { t.fillStyle = `rgba(120,90,50,${rnd() * 0.08})`; t.beginPath(); t.arc(rnd() * 256, rnd() * 256, 6 + rnd() * 30, 0, 7); t.fill(); }
+  } else if (kind === 'stone') {
+    for (let i = 0; i < 260; i++) {
+      const g = Math.round(rnd() * 255);
+      t.fillStyle = `rgba(${g},${g},${g},${0.05 + rnd() * 0.12})`;
+      t.beginPath(); t.arc(rnd() * 256, rnd() * 256, 3 + rnd() * 26, 0, 7); t.fill();
+    }
+    for (let i = 0; i < 18; i++) { t.strokeStyle = `rgba(0,0,0,${0.1 + rnd() * 0.2})`; t.lineWidth = 1; t.beginPath(); t.moveTo(rnd() * 256, rnd() * 256); t.lineTo(rnd() * 256, rnd() * 256); t.stroke(); }
+  } else if (kind === 'linen') {
+    for (let y = 0; y < 256; y += 2) { t.fillStyle = `rgba(0,0,0,${0.03 + rnd() * 0.05})`; t.fillRect(0, y, 256, 1); }
+    for (let x = 0; x < 256; x += 2) { t.fillStyle = `rgba(0,0,0,${0.02 + rnd() * 0.04})`; t.fillRect(x, 0, 1, 256); }
+  }
+  texCache.set(kind, c);
+  return c;
+}
+function applyTexture(ctx, kind, strength, clip) {
+  if (!kind || kind === 'none' || strength <= 0) return;
+  ctx.save(); clip(); ctx.clip();
+  ctx.globalAlpha = Math.min(1, strength);
+  ctx.globalCompositeOperation = kind === 'paper' ? 'multiply' : 'overlay';
+  ctx.fillStyle = ctx.createPattern(texture(kind), 'repeat');
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+}
+
+function drawBar(ctx, f, x, y, w, h, accent) {
+  const a = f.barOpacity;
+  ctx.save(); rr(ctx, x, y, w, h, f.barRadius);
+  if (a > 0) {
+    ctx.globalAlpha = a;
+    if (f.barStyle === 'gradient') {
+      const g = ctx.createLinearGradient(0, y, 0, y + h);
+      g.addColorStop(0, shade(f.barColor, 0.25)); g.addColorStop(1, shade(f.barColor, -0.25)); ctx.fillStyle = g;
+    } else if (f.barStyle === 'metal') {
+      const g = ctx.createLinearGradient(0, y, 0, y + h);
+      g.addColorStop(0, shade(f.barColor, 0.55)); g.addColorStop(0.45, shade(f.barColor, 0.1)); g.addColorStop(0.55, shade(f.barColor, -0.2)); g.addColorStop(1, shade(f.barColor, 0.25));
+      ctx.fillStyle = g;
+    } else ctx.fillStyle = f.barColor;
+    ctx.fill();
+    if (f.barStyle === 'glass') {
+      const g = ctx.createLinearGradient(0, y, 0, y + h);
+      g.addColorStop(0, 'rgba(255,255,255,.28)'); g.addColorStop(0.5, 'rgba(255,255,255,.04)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (f.outline > 0) { ctx.lineWidth = f.outline; ctx.strokeStyle = accent; ctx.stroke(); }
+  ctx.restore();
+}
+
+function titleText(ctx, f, text, x, y, color, effect, accent) {
+  ctx.fillStyle = color;
+  if (effect === 'shadow' || (effect === 'none' && f.barOpacity < 0.4)) { ctx.shadowColor = 'rgba(0,0,0,.85)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3; }
+  if (effect === 'glow') { ctx.shadowColor = accent; ctx.shadowBlur = 18; ctx.fillText(text, x, y); ctx.shadowBlur = 8; }
+  if (effect === 'outline') { ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.lineJoin = 'round'; ctx.strokeText(text, x, y); }
+  ctx.fillText(text, x, y);
+  shadowText(ctx, false);
+}
+
 // ---------- full card ----------
 export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame = {} }) {
   const f = { ...DEFAULT_FRAME, ...frame };
   await loadSymbols();
+  symbolOpts.shadow = f.symbolShadow;
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   const th = themeFor(face, card);
   const accent = f.accent === 'auto' ? th.accent : f.accent;
   const boxFill = f.boxColor === 'auto' ? th.panel : f.boxColor;
   const ink = f.textColor === 'auto' ? th.ink : f.textColor;
-  const tw = titleWeight(f.titleFont);
+  const tFont = f.titleFont, tw = titleWeight(tFont);
+  const yFont = f.typeFont === 'same' ? tFont : f.typeFont, yw = titleWeight(yFont);
+  const yColor = f.typeColor === 'same' ? f.titleColor : f.typeColor;
   const minimal = f.layout === 'minimal', classic = f.layout === 'classic';
-  const B = minimal ? 18 : 30;
-  const footerH = f.footer ? 34 : 0;
-  ctx.fillStyle = f.border; ctx.fillRect(0, 0, W, H);
+  const B = f.borderWidth;
+  const footerH = f.footer ? Math.max(28, Math.min(34, B)) : 0;
+
+  // border
+  if (f.borderMode === 'card' || f.borderMode === 'gradient') {
+    const c1 = f.borderMode === 'card' ? shade(th.accent, -0.15) : f.border;
+    const c2 = f.borderMode === 'card' ? shade(th.accent, -0.6) : f.border2;
+    const g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, c1); g.addColorStop(0.5, c2); g.addColorStop(1, c1);
+    ctx.fillStyle = g;
+  } else ctx.fillStyle = f.border;
+  ctx.fillRect(0, 0, W, H);
+  applyTexture(ctx, f.texture, f.textureStrength, () => { ctx.beginPath(); ctx.rect(0, 0, W, H); });
 
   const ax = B, ay = B, aw = W - 2 * B, ah = H - 2 * B - footerH;
   const px = B + 14, pw = W - 2 * (B + 14);
@@ -339,7 +506,7 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
   const img = await loadImage(art);
   const paintArt = (x, y, w, h, r) => {
     ctx.save(); rr(ctx, x, y, w, h, r); ctx.clip();
-    if (img) cover(ctx, img, x, y, w, h);
+    if (img) cover(ctx, img, x, y, w, h, f.artZoom / 100, f.artY, f.artX);
     else {
       const g = ctx.createLinearGradient(0, y, 0, y + h);
       g.addColorStop(0, accent); g.addColorStop(1, '#111');
@@ -350,21 +517,20 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
     ctx.restore();
   };
 
-  // stat box text
   let stat = null;
   if (face.power != null && face.toughness != null) stat = `${face.power}/${face.toughness}`;
   else if (face.loyalty != null) stat = `◆ ${face.loyalty}`;
   else if (face.defense != null) stat = `⛨ ${face.defense}`;
   const statReserve = stat ? 30 : 0;
-  const pad = 24, textW = pw - pad * 2;
+  const pad = f.boxPadding, textW = pw - pad * 2;
 
-  const tH = 74, ty = B + 14, tyH = 60;
+  const tH = f.barHeight, ty = B + 14, tyH = Math.round(f.barHeight * 0.81);
   let tpY, panelH, fit, tyY;
 
   if (classic) {
-    // solid frame body, art in a window, fixed text box
-    ctx.save(); rr(ctx, ax, ay, aw, ah, 18); ctx.fillStyle = hexA(accent, 1); ctx.fill();
+    ctx.save(); rr(ctx, ax, ay, aw, ah, 18); ctx.fillStyle = accent; ctx.fill();
     ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill(); ctx.restore();
+    applyTexture(ctx, f.texture, f.textureStrength, () => rr(ctx, ax, ay, aw, ah, 18));
     panelH = H * (Math.min(f.boxHeight, 40) / 100);
     tpY = bottom - panelH;
     tyY = tpY - tyH - 10;
@@ -379,10 +545,9 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
     tpY = bottom - panelH;
     tyY = tpY - tyH - 10;
     if (minimal) {
-      // dark fade behind the text so it stays readable without boxes
       const g = ctx.createLinearGradient(0, tyY - 60, 0, H);
       g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.35, hexA(boxFill, f.boxOpacity)); g.addColorStop(1, hexA(boxFill, Math.min(1, f.boxOpacity + 0.25)));
-      ctx.save(); rr(ctx, ax, ay, aw, ah, 10); ctx.clip(); ctx.fillStyle = g; ctx.fillRect(ax, tyY - 60, aw, H); 
+      ctx.save(); rr(ctx, ax, ay, aw, ah, 10); ctx.clip(); ctx.fillStyle = g; ctx.fillRect(ax, tyY - 60, aw, H);
       const g2 = ctx.createLinearGradient(0, ay, 0, ay + 160);
       g2.addColorStop(0, 'rgba(0,0,0,.65)'); g2.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g2; ctx.fillRect(ax, ay, aw, 160); ctx.restore();
@@ -390,26 +555,37 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
   }
 
   // title bar
-  panel(ctx, px, ty, pw, tH, 16, f.barColor, f.barOpacity, accent, f.outline);
-  const d = 44;
+  drawBar(ctx, f, px, ty, pw, tH, accent);
+  const d = f.manaSize;
   const cw = costWidth(face.mana_cost, d);
   drawCost(ctx, face.mana_cost, px + pw - 16, ty + tH / 2, d);
-  shadowText(ctx, f.barOpacity < 0.4);
-  fitLine(ctx, face.name, pw - 36 - cw - (cw ? 14 : 0), f.titleSize, f.titleFont, tw);
-  ctx.fillStyle = f.titleColor; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText(face.name, px + 20, ty + tH / 2 + 2);
-  shadowText(ctx, false);
+  const name = f.titleCase === 'upper' ? face.name.toUpperCase() : face.name;
+  ctx.letterSpacing = `${f.titleTracking}px`;
+  const nameArea = pw - 36 - cw - (cw ? 14 : 0);
+  fitLine(ctx, name, nameArea, f.titleSize, tFont, tw);
+  ctx.textBaseline = 'middle';
+  if (f.titleAlign === 'center') { ctx.textAlign = 'center'; titleText(ctx, f, name, px + 20 + nameArea / 2, ty + tH / 2 + 2, f.titleColor, f.titleEffect, accent); }
+  else { ctx.textAlign = 'left'; titleText(ctx, f, name, px + 20, ty + tH / 2 + 2, f.titleColor, f.titleEffect, accent); }
 
   // type bar
-  panel(ctx, px, tyY, pw, tyH, 14, f.barColor, f.barOpacity, accent, f.outline);
-  shadowText(ctx, f.barOpacity < 0.4);
-  fitLine(ctx, face.type_line, pw - 40, Math.round(f.titleSize * 0.8), f.titleFont, tw);
-  ctx.fillStyle = f.titleColor; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText(face.type_line, px + 20, tyY + tyH / 2 + 2);
-  shadowText(ctx, false);
+  drawBar(ctx, f, px, tyY, pw, tyH, accent);
+  const tline = f.titleCase === 'upper' ? face.type_line.toUpperCase() : face.type_line;
+  fitLine(ctx, tline, pw - 40, f.typeSize, yFont, yw);
+  ctx.textBaseline = 'middle';
+  if (f.titleAlign === 'center') { ctx.textAlign = 'center'; titleText(ctx, f, tline, px + pw / 2, tyY + tyH / 2 + 2, yColor, f.titleEffect === 'glow' ? 'glow' : f.titleEffect === 'none' ? 'none' : 'shadow', accent); }
+  else { ctx.textAlign = 'left'; titleText(ctx, f, tline, px + 20, tyY + tyH / 2 + 2, yColor, f.titleEffect === 'glow' ? 'glow' : f.titleEffect === 'none' ? 'none' : 'shadow', accent); }
+  ctx.letterSpacing = '0px';
 
   // text box
-  if (!minimal) panel(ctx, px, tpY, pw, panelH, f.boxRadius, boxFill, f.boxOpacity, accent, f.outline);
+  if (!minimal) {
+    panel(ctx, px, tpY, pw, panelH, f.boxRadius, boxFill, f.boxOpacity, accent, f.boxStyle === 'none' ? 0 : f.outline);
+    applyTexture(ctx, f.boxTexture, 0.9, () => rr(ctx, px, tpY, pw, panelH, f.boxRadius));
+    if (f.boxStyle === 'double' && f.outline > 0) {
+      const ins = Math.max(5, f.outline + 3);
+      ctx.save(); rr(ctx, px + ins, tpY + ins, pw - ins * 2, panelH - ins * 2, Math.max(0, f.boxRadius - ins));
+      ctx.lineWidth = Math.max(1, f.outline / 2); ctx.strokeStyle = accent; ctx.stroke(); ctx.restore();
+    }
+  }
   const textTop = classic ? tpY + pad + Math.max(0, (panelH - pad * 2 - statReserve - fit.h) / 2) : tpY + pad;
   shadowText(ctx, minimal);
   drawRules(ctx, fit, px + pad, textTop, textW, ink, accent, f);
@@ -417,26 +593,26 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
 
   // P/T or loyalty
   if (stat) {
-    ctx.font = `${tw} 40px "${f.titleFont}"`;
+    ctx.font = `${tw} 40px "${tFont}"`;
     const sw = Math.max(120, ctx.measureText(stat).width + 44), sh = 62;
     const sx = px + pw - sw + 6, sy = bottom - sh + 22;
-    panel(ctx, sx, sy, sw, sh, 14, '#16161a', 1, accent, Math.max(2, f.outline));
-    ctx.fillStyle = '#fbf7ec'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    panel(ctx, sx, sy, sw, sh, Math.min(14, f.boxRadius + 4), f.statColor, 1, accent, Math.max(2, f.outline));
+    ctx.fillStyle = f.statTextColor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(stat, sx + sw / 2, sy + sh / 2 + 2);
   }
 
-  // footer
+  // footer — the proxy marking always stays on the card
+  ctx.fillStyle = f.footerColor; ctx.textBaseline = 'middle';
   if (f.footer) {
-    ctx.fillStyle = '#a7a39a'; ctx.font = `400 19px "EB Garamond"`; ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.fillText('PLAYTEST PROXY · NOT FOR SALE', B + 8, H - B - 15);
+    ctx.font = `400 19px "EB Garamond"`;
+    const fy = H - B - footerH / 2;
+    ctx.textAlign = 'left'; ctx.fillText('PLAYTEST PROXY · NOT FOR SALE', B + 8, fy);
     ctx.textAlign = 'right';
     const side = card?.dfc ? (faceIndex === 0 ? 'Front · ' : 'Back · ') : '';
-    ctx.fillText(`${side}AI art · Text: Scryfall`, W - B - 8, H - B - 15);
+    ctx.fillText(`${side}AI art · Text: Scryfall`, W - B - 8, fy);
   } else {
-    // keep the proxy marking even when the footer strip is hidden
-    ctx.save(); ctx.translate(B / 2 + 2, H / 2); ctx.rotate(-Math.PI / 2);
-    ctx.fillStyle = 'rgba(200,200,200,.75)'; ctx.font = `400 13px "EB Garamond"`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.save(); ctx.translate(Math.max(9, B / 2), H / 2); ctx.rotate(-Math.PI / 2);
+    ctx.globalAlpha = 0.85; ctx.font = `400 13px "EB Garamond"`; ctx.textAlign = 'center';
     ctx.fillText('PLAYTEST PROXY · NOT FOR SALE', 0, 0); ctx.restore();
   }
   return canvas;

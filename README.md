@@ -5,7 +5,15 @@ Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**
 1. **Deck:** paste or upload a Moxfield `.txt` export. Every card's name, mana cost, type line, rules text, P/T, loyalty and defense comes from **Scryfall**. Misspelled names get fuzzy-matched and flagged, and unknown names are listed so you can fix them.
 2. **Style:** lock one style reference image and add optional style notes.
 3. **Art:** the image AI you pick paints a vertical 3:4 illustration for every face, matching your reference. You can reroll any card, add direction for that card, step back through its last 4 versions, or upload your own art.
-4. **Frame:** restyle every card at once. Pick a preset (Full art, Classic window, Minimal, Parchment, Modern clean), then fine-tune the layout, border and outline colors, bar opacity, text box color, opacity, corners and height, and the fonts (7 title, 6 rules-text), colors, size, line spacing, alignment, reminder-text italics and flavor text. A live preview shows any card from your deck.
+4. **Frame:** restyle every card at once, with a live preview on any card in your deck.
+   - **13 presets** (original designs inspired by different eras and moods, not copies of official frames): Full art, Classic window, Old school, Gilded, Gothic, Borderless, Minimal, Parchment, Storybook, Ink sketch, Neon, Stained glass, Modern clean.
+   - **Layout & border:** full art, classic window or minimal; solid, card-tinted or two-color gradient border; width; grain, stone or linen texture; outline color and width.
+   - **Bars:** flat, gradient, glass or metallic, plus color, opacity, height and roundness.
+   - **Name & type line:** font, color, size, letter spacing, alignment, ALL CAPS, and shadow, glow or outline effects; a separate type line font, size and color.
+   - **Text box & rules text:** color, opacity, single or double edge, paper texture, roundness, padding and height; font, color, size, line and paragraph spacing, alignment, reminder italics and flavor text.
+   - **Mana & P/T:** symbol size and shadow, plus P/T box and text colors.
+   - **Art framing:** zoom and focal point.
+   - **Your presets:** save, import or export them as JSON. **Your fonts:** upload any .ttf, .otf or .woff font you own.
 5. **Print:** a US Letter PDF holding 3×3 cards at 63×88 mm with 300 DPI renders and corner crop marks. Back pages are mirrored for long-edge duplex printing. Double-faced cards get their real back face, and every other card gets a card back (a default design or your own image).
 
 All rules text is typeset by the app from Scryfall data. The AI never writes text into the art, so cards don't come out with typos.
