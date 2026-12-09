@@ -193,7 +193,7 @@ async function ocrWorker() {
   if (!workerP) workerP = (async () => {
     const { createWorker } = await import('tesseract.js');
     const base = new URL('./tesseract/', document.baseURI).href;
-    return createWorker('eng', 1, { workerPath: base + 'worker.min.js', corePath: base, langPath: base + 'lang', gzip: true, workerBlobURL: false });
+    return createWorker('eng', 1, { workerPath: base + 'worker.min.js', corePath: base, langPath: base + 'lang', gzip: false, workerBlobURL: false });
   })();
   return workerP;
 }
