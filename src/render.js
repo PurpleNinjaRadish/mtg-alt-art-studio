@@ -194,6 +194,7 @@ export const DEFAULT_FRAME = {
   align: 'left',
   reminderItalic: true,
   showFlavor: true,
+  showReminder: true,         // keyword explanations in parentheses
   flavorDivider: true,
   // mana & P/T
   manaSize: 44,
@@ -349,7 +350,8 @@ function fitLine(ctx, text, maxW, start, family, weight, min = 16) {
 // Fit rules + flavor text into a box. Returns { size, layout, flayout, h }.
 function fitRules(ctx, face, f, textW, maxH, reserve) {
   const bw = bodyWeight(f.bodyFont);
-  const tokens = tokenize(face.oracle_text || '', f.reminderItalic);
+  const rules = f.showReminder ? (face.oracle_text || '') : String(face.oracle_text || '').replace(/\s*\([^)]*\)/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  const tokens = tokenize(rules, f.reminderItalic);
   const flavor = f.showFlavor && face.flavor_text
     ? tokenize(face.flavor_text, false).map(t => t.t === 'word' ? { ...t, segs: t.segs.map(sg => ({ ...sg, italic: true })) } : t) : null;
   let size = f.textSize, layout, flayout = null, h = 0;

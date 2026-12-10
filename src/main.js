@@ -2,7 +2,7 @@ import { TITLE_FONTS, BODY_FONTS, loadFonts, registerCustomFont, customFonts } f
 import './style.css';
 import { parseDecklist, countCards } from './deck.js';
 import { lookupDeck, fuzzyCard, exactCard, autocomplete } from './scryfall.js';
-import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, identify, textMatch, textCompare, fixPrompt, terminateOcr } from './convert.js';
+import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, identify, textMatch, textCompare, fixPrompt, terminateOcr, compareOpts, stripReminder } from './convert.js';
 import { MODELS, buildPrompt, detectServer } from './gemini.js';
 import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl, listOpenRouterModels, startOpenRouterLogin, finishOpenRouterLogin } from './providers.js';
 import { renderFace, renderBack, W, H, DEFAULT_FRAME, FRAME_PRESETS } from './render.js';
@@ -49,9 +49,11 @@ const settings = Object.assign({
   apiKey: '', serverBase: '', token: '', provider: 'gemini', openaiKey: '', openrouterKey: '', oaModel: 'gpt-image-2', orModel: '', model: MODELS[0].id, stylePrompt: '', concurrency: 2,
   duplex: true, backMode: 'all', marks: true, gap: 0, offX: 0, offY: 0, includeSide: false,
   exportMode: '', exportFolder: 'AltArtStudio', cvFormat: 'images', imageType: 'png',
+  cvIgnoreFlavor: true, cvIgnoreReminder: true,
 }, LS.get('settings', {}));
 if (!settings.exportMode) settings.exportMode = isNative() ? 'documents' : 'download';
 configureExport(settings);
+compareOpts.ignoreFlavor = settings.cvIgnoreFlavor; compareOpts.ignoreReminder = settings.cvIgnoreReminder;
 const saveSettings = () => { LS.set('settings', settings); configureExport(settings); };
 
 let frame = { ...DEFAULT_FRAME, ...LS.get('frame-v1', {}) };
@@ -237,6 +239,7 @@ function urlToCanvas(url) {
 }
 const cvStatus = (m, err) => { const st = $('#cvStatus'); st.textContent = m; st.className = 'status' + (err ? ' err' : ''); };
 const bestMode = e => !e.card ? 'original' : (e.score ?? 0) >= 0.95 ? 'original' : 'rebuild';
+function autoMode(e) { if (e.modeUser) return; const m = bestMode(e); if (m !== e.mode) { e.mode = m; e.result = null; } }
 function scoreCv(e) {
   if (!e.card || !e.ocr) { e.score = null; e.missing = []; return; }
   const r = textCompare(e.card, `${e.ocr.top}\n${e.ocr.text}`); e.score = r.score; e.missing = r.missing.slice(0, 30);
@@ -332,7 +335,7 @@ async function cvReadOne(e) {
       if (card) { e.card = card; e.name = card.name; }
     }
     scoreCv(e);
-    e.mode = bestMode(e);
+    autoMode(e);
   } catch (err) { e.err = 'Read failed: ' + err.message; }
   e.status = 'done'; e.result = null; updateCvTile(e);
 }
@@ -359,9 +362,21 @@ $('#cvClear').addEventListener('click', async () => {
 });
 $('#cvModeAll').addEventListener('change', e => {
   const v = e.target.value; if (!v) return;
-  cv.forEach(x => { x.mode = v === 'auto' ? bestMode(x) : v; x.result = null; });
+  cv.forEach(x => { x.modeUser = v !== 'auto'; x.mode = v === 'auto' ? bestMode(x) : v; x.result = null; });
   e.target.value = ''; cvSave(); renderCvList();
 });
+$('#cvIgnoreFlavor').checked = settings.cvIgnoreFlavor;
+$('#cvIgnoreReminder').checked = settings.cvIgnoreReminder;
+function cvRescore() {
+  compareOpts.ignoreFlavor = settings.cvIgnoreFlavor; compareOpts.ignoreReminder = settings.cvIgnoreReminder;
+  cv.forEach(e => { scoreCv(e); autoMode(e); });
+  cvSave(); renderCvList();
+  if (cvvDlg.open) renderCvView();
+  const differs = cv.filter(e => e.card && e.score < 0.95).length;
+  if (cv.length) cvStatus(`Rescored: ${differs} card(s) don't fully match Scryfall${settings.cvIgnoreReminder ? ' (reminder text ignored)' : ''}${settings.cvIgnoreFlavor ? '' : ', flavor text counted'}.`);
+}
+$('#cvIgnoreFlavor').addEventListener('change', e => { settings.cvIgnoreFlavor = e.target.checked; saveSettings(); cvRescore(); });
+$('#cvIgnoreReminder').addEventListener('change', e => { settings.cvIgnoreReminder = e.target.checked; saveSettings(); cvRescore(); });
 let cvAcTimer;
 $('#cvList').addEventListener('input', ev => {
   if (ev.target.dataset.act !== 'name') return;
@@ -373,9 +388,9 @@ async function cvSetName(e, name) {
   e.name = name.trim();
   e.card = e.name ? (await exactCard(e.name)) || (await fuzzyCard(e.name)) : null;
   scoreCv(e); e.status = 'done'; e.result = null;
-  if (e.card) { e.name = e.card.name; e.mode = bestMode(e); }
+  if (e.card) { e.name = e.card.name; autoMode(e); }
 }
-function cvSetMode(e, mode) { e.mode = mode; e.result = null; }
+function cvSetMode(e, mode) { e.mode = mode; e.modeUser = true; e.result = null; }
 function cvSetCrop(e, crop) { e.crop = crop; e.result = null; }
 $('#cvList').addEventListener('change', async ev => {
   const el = ev.target, item = el.closest('.cv-item'); if (!item) return;
@@ -433,7 +448,7 @@ async function cvAiFix(e) {
   if (!c.ok) throw new Error(`Connect an image AI first (${c.label})`);
   e.status = 'fixing'; updateCvTile(e);
   try {
-    const raw = await generateImage({ prompt: fixPrompt(e.card.faces[0]), refImage: e.img }, aiCtx(c));
+    const raw = await generateImage({ prompt: fixPrompt(e.card.faces[0], { reminder: frame.showReminder !== false, flavor: frame.showFlavor !== false }), refImage: e.img }, aiCtx(c));
     const up = await upscaleCard(await urlToCanvas(await toDataUrl(raw)));
     e.fixed = up.toDataURL('image/jpeg', 0.93);
     const ocr = await readCard(up);
@@ -570,11 +585,18 @@ let cvvIdx = -1, cvvShow = 'original', cvvCmp = 'orig';
 const cvvDlg = $('#cvView');
 $('#cvvCrop').innerHTML = Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
 
-function dispTokens(text) {
+function dispTokens(text, { soft = false } = {}) {
   const out = [];
+  let depth = 0;
   String(text || '').split('\n').forEach((line, li) => {
     if (li) out.push({ nl: true });
-    line.split(/\s+/).filter(Boolean).forEach(t => out.push({ t, k: t.includes('{') ? '' : t.toLowerCase().replace(/[^a-z0-9]/g, '') }));
+    line.split(/\s+/).filter(Boolean).forEach(t => {
+      const opens = (t.match(/\(/g) || []).length, closes = (t.match(/\)/g) || []).length;
+      const inParen = depth > 0 || opens > 0;
+      depth = Math.max(0, depth + opens - closes);
+      const ignored = soft || (compareOpts.ignoreReminder && inParen);
+      out.push({ t, k: ignored || t.includes('{') ? '' : t.toLowerCase().replace(/[^a-z0-9]/g, ''), soft: ignored });
+    });
   });
   return out;
 }
@@ -590,7 +612,7 @@ function diffMark(a, b) {
     else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
   }
 }
-const renderTokens = (toks, cls) => toks.map(x => x.nl ? '\n' : (x.k && !x.same ? `<span class="${cls}">${esc(x.t)}</span>` : esc(x.t))).join(' ').replace(/ \n /g, '\n');
+const renderTokens = (toks, cls) => toks.map(x => x.nl ? '\n' : x.soft ? `<span class="dx-soft">${esc(x.t)}</span>` : (x.k && !x.same ? `<span class="${cls}">${esc(x.t)}</span>` : esc(x.t))).join(' ').replace(/ \n /g, '\n');
 
 function scryfallBlocks(face) {
   const pt = face.power != null ? `${face.power}/${face.toughness}` : face.loyalty != null ? `Loyalty ${face.loyalty}` : face.defense != null ? `Defense ${face.defense}` : '';
@@ -622,11 +644,11 @@ async function renderCvView() {
   if (!e.card) $('#cvvSf').innerHTML = '<em>Type the card name above to compare.</em>';
   if (readText && e.card) {
     const blocks = scryfallBlocks(e.card.faces[0]);
-    const sfToks = blocks.map(([lab, v]) => ({ lab, toks: dispTokens(v) }));
+    const sfToks = blocks.map(([lab, v]) => ({ lab, toks: dispTokens(v, { soft: lab === 'Flavor' && compareOpts.ignoreFlavor }) }));
     const rd = dispTokens(readText.trim());
     diffMark(rd, sfToks.flatMap(b => b.toks));
     $('#cvvRead').innerHTML = renderTokens(rd, 'dx-extra');
-    $('#cvvSf').innerHTML = sfToks.map(b => `<span class="lbl2">${b.lab}${b.lab === 'Flavor' ? ' (optional — not scored)' : ''}</span>${renderTokens(b.toks, b.lab === 'Flavor' ? 'dx-soft' : 'dx-miss')}`).join('');
+    $('#cvvSf').innerHTML = sfToks.map(b => `<span class="lbl2">${b.lab}${b.lab === 'Flavor' && compareOpts.ignoreFlavor ? ' — ignored' : ''}</span>${renderTokens(b.toks, 'dx-miss')}`).join('');
   } else if (readText) $('#cvvRead').textContent = readText.trim();
   // picture
   const img = $('#cvvImg');

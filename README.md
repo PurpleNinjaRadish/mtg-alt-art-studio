@@ -31,10 +31,11 @@ The **Convert** tab turns PDF pages or images of cards (from Gemini, MPCFill or 
    - **Rebuild with Scryfall text** keeps the card's art and re-typesets it in your Frame style with exact Scryfall text. This is the default whenever the text doesn't fully match.
    - **Keep original** prints the upscaled card as is.
    - **AI fix text** asks your image AI to redraw the card with the correct text, then re-checks it.
-5. **Compare:** tap any card to open it full size, with the text read from the card next to Scryfall's text. Words on Scryfall but not on the card are highlighted yellow; words on the card but not on Scryfall are struck through in red. You can fix the name, switch the output and art area, and step through cards from here.
-6. **Process, then Export:** **Process** reads anything not yet read, runs any AI fixes and builds every finished card. **Export** saves them as individual card images, one ZIP or a print PDF, wherever ⚙ Settings › *Export & files* says.
-7. **Match frame:** tap it on any converted card, or use *Match a card image…* on the Frame tab. It measures the card's border width and color, frame body, name/type bars, text box, outline and text colors, then saves them as a Frame preset, so rebuilt cards keep the original's look. Fonts aren't detected; pick the closest one on the Frame tab.
-8. **Use them:** add them to your deck for the duplex Print PDF, or download a ZIP of individual 300 DPI card images.
+5. **Ignore options:** *Ignore flavor text* and *Ignore reminder text (in parentheses)* are on by default, so a card that leaves out keyword explanations still counts as matching. Turn them off to score that text too.
+6. **Compare:** tap any card to open it full size, with the text read from the card next to Scryfall's text. Words on Scryfall but not on the card are highlighted yellow; words on the card but not on Scryfall are struck through in red. You can fix the name, switch the output and art area, and step through cards from here.
+7. **Process, then Export:** **Process** reads anything not yet read, runs any AI fixes and builds every finished card. **Export** saves them as individual card images, one ZIP or a print PDF, wherever ⚙ Settings › *Export & files* says.
+8. **Match frame:** tap it on any converted card, or use *Match a card image…* on the Frame tab. It measures the card's border width and color, frame body, name/type bars, text box, outline and text colors, then saves them as a Frame preset, so rebuilt cards keep the original's look. Fonts aren't detected; pick the closest one on the Frame tab.
+9. **Use them:** add them to your deck for the duplex Print PDF, or download a ZIP of individual 300 DPI card images.
 
 Every exported card carries a small "playtest proxy · not for sale" mark.
 

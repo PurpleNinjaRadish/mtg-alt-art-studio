@@ -344,9 +344,15 @@ const words = s => (s || '').toLowerCase().replace(/\{[^}]+\}/g, ' ').replace(/[
 
 // Share of the Scryfall words (rules text + type line + name) that the OCR found.
 export function textMatch(card, ocrText) { return textCompare(card, ocrText).score; }
+// Reminder text = the explanation in parentheses after a keyword, e.g. "(This creature can't be blocked…)".
+export const stripReminder = t => String(t || '').replace(/\s*\([^)]*\)/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
+export const compareOpts = { ignoreReminder: true, ignoreFlavor: true };
 export function textCompare(card, ocrText) {
   const face = card.faces[0];
-  const want = words(`${face.name} ${face.type_line} ${face.oracle_text}`);
+  const rules = compareOpts.ignoreReminder ? stripReminder(face.oracle_text) : face.oracle_text;
+  const flav = compareOpts.ignoreFlavor ? '' : (face.flavor_text || '');
+  if (compareOpts.ignoreReminder) ocrText = stripReminder(ocrText);
+  const want = words(`${face.name} ${face.type_line} ${rules} ${flav}`);
   if (!want.length) return { score: 1, missing: [] };
   const have = new Map();
   const missing = [];
@@ -375,7 +381,7 @@ function editDistance1(a, b) {
   return edits + (a.length - i) + (b.length - j) <= 1;
 }
 
-export function fixPrompt(face) {
+export function fixPrompt(face, { reminder = true, flavor = true } = {}) {
   const pt = face.power != null ? `\nPower/toughness: ${face.power}/${face.toughness}` : face.loyalty != null ? `\nLoyalty: ${face.loyalty}` : '';
   return [
     'This is a trading card image. Recreate it as a sharp, high-resolution, clean version of the SAME card:',
@@ -384,8 +390,9 @@ export function fixPrompt(face) {
     `Name: ${face.name}`,
     face.mana_cost ? `Mana cost (as symbols in the top right): ${face.mana_cost}` : '',
     `Type line: ${face.type_line}`,
-    `Rules text:\n${face.oracle_text}`,
-    face.flavor_text ? `Flavor text (italic): ${face.flavor_text}` : '',
+    `Rules text:\n${reminder ? face.oracle_text : stripReminder(face.oracle_text)}`,
+    flavor && face.flavor_text ? `Flavor text (italic): ${face.flavor_text}` : 'No flavor text.',
+    reminder ? '' : 'Do not include reminder text in parentheses.',
     pt,
     'Portrait card, aspect 63:88, no extra borders around the card.',
   ].filter(Boolean).join('\n');

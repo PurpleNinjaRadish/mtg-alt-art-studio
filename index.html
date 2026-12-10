@@ -69,6 +69,11 @@
           <select id="cvModeAll"><option value="">—</option><option value="auto">Best choice per card</option><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI fix text</option></select></label>
         <button id="cvClear" class="btn ghost danger">Clear</button>
       </div>
+      <div class="row cv-opts">
+        <span class="hint small">When comparing with Scryfall:</span>
+        <label class="check"><input type="checkbox" id="cvIgnoreFlavor" /> Ignore flavor text</label>
+        <label class="check"><input type="checkbox" id="cvIgnoreReminder" /> Ignore reminder text (in parentheses)</label>
+      </div>
       <p id="cvWhere" class="hint small"></p>
       <div id="cvStatus" class="status"></div>
       <datalist id="cvNames"></datalist>
@@ -235,6 +240,7 @@
               <label class="lbl">Alignment <select data-k="align"><option value="left">Left</option><option value="center">Centered</option></select></label>
               <label class="check"><input type="checkbox" data-k="reminderItalic" /> Italic reminder text</label>
               <label class="check"><input type="checkbox" data-k="showFlavor" /> Show flavor text</label>
+              <label class="check"><input type="checkbox" data-k="showReminder" /> Show reminder text (keyword explanations in parentheses)</label>
               <label class="check"><input type="checkbox" data-k="flavorDivider" /> Line above flavor text</label>
             </div>
           </details>
@@ -412,7 +418,7 @@
               <select id="cvvCrop"></select></label>
           </div>
           <div class="cmp-head"><h4>Text comparison</h4>
-            <span class="legend"><span class="dx-miss">on Scryfall, not on the card</span> <span class="dx-extra">on the card, not on Scryfall</span> <span class="dx-soft">flavor (optional)</span></span></div>
+            <span class="legend"><span class="dx-miss">on Scryfall, not on the card</span> <span class="dx-extra">on the card, not on Scryfall</span> <span class="dx-soft">ignored</span></span></div>
           <div id="cvvCmpTabs" class="seg small" hidden><button data-cmp="orig" class="on">Original card</button><button data-cmp="fixed">AI-fixed card</button></div>
           <div class="cmp">
             <div><h5>Read from the card</h5><div id="cvvRead" class="cmp-text"></div></div>

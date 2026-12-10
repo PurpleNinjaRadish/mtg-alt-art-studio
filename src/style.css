@@ -174,3 +174,5 @@ dialog { position: fixed; }
 #viewer { padding: 0; }
 #viewer .viewer-body { padding-top: 70px; }
 @media (min-width: 761px) { #viewer .viewer-body { padding-top: 16px; padding-right: 74px; } }
+.cv-opts { margin: 4px 0; gap: 14px; }
+.cmp-text .dx-soft { color: #9a8f7c; font-style: italic; }
