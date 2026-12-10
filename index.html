@@ -357,6 +357,7 @@
   </main>
 
   <dialog id="viewer">
+    <button id="vX" class="xbtn floating" aria-label="Close">✕</button>
     <div class="viewer-body">
       <img id="viewerImg" alt="Card preview" />
       <div class="viewer-side">
@@ -377,7 +378,7 @@
           <button id="vPng" class="btn ghost">Save PNG</button>
         </div>
         <div id="vStatus" class="status"></div>
-        <button id="vClose" class="btn">Close</button>
+        <button id="vClose" class="btn back-btn">← Back to cards</button>
       </div>
     </div>
   </dialog>
@@ -389,7 +390,7 @@
         <strong id="cvvTitle"></strong>
         <span id="cvvPos" class="hint small"></span>
         <button id="cvvNext" class="btn ghost" aria-label="Next card">›</button>
-        <button id="cvvClose" class="btn">Close</button>
+        <button id="cvvClose" class="xbtn" aria-label="Close and go back to the cards">✕</button>
       </div>
       <div class="cvv-body">
         <div class="cvv-img">
@@ -423,6 +424,7 @@
             <a id="cvvLink" class="btn ghost" target="_blank" rel="noopener">Scryfall ↗</a>
           </div>
           <div id="cvvStatus" class="status"></div>
+          <button id="cvvBack" class="btn back-btn">← Back to cards</button>
         </div>
       </div>
     </div>

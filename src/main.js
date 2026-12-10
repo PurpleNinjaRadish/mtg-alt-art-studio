@@ -14,6 +14,32 @@ import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureE
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// ---------- dialogs ----------
+// Open a dialog so it also closes with the phone's Back button/gesture, a tap outside it, or Esc.
+function openModal(d) {
+  if (d.open) return;
+  d.showModal();
+  try { history.pushState({ modal: d.id }, ''); } catch { /* ignore */ }
+}
+function closeModal(d) {
+  if (!d.open) return;
+  d.close();
+}
+document.querySelectorAll('dialog').forEach(d => {
+  d.addEventListener('close', () => { if (history.state?.modal === d.id) history.back(); });
+  // tap on the dark backdrop (outside the content) closes
+  d.addEventListener('click', e => { if (e.target === d) closeModal(d); });
+});
+window.addEventListener('popstate', () => {
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+});
+// close on finger-up so a tap never needs repeating
+function onTap(el, fn) {
+  let handled = false;
+  el.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') { handled = true; e.preventDefault(); fn(); setTimeout(() => { handled = false; }, 400); } });
+  el.addEventListener('click', () => { if (!handled) fn(); });
+}
+
 // ---------- state ----------
 const LS = {
   get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -612,8 +638,9 @@ async function renderCvView() {
     catch (err) { $('#cvvStatus').textContent = err.message; img.src = e.img; }
   }
 }
-function openCvView(i) { cvvIdx = i; cvvShow = cv[i]?.result ? 'result' : 'original'; cvvCmp = 'orig'; $('#cvvStatus').textContent = ''; cvvDlg.showModal(); renderCvView(); }
-$('#cvvClose').addEventListener('click', () => cvvDlg.close());
+function openCvView(i) { cvvIdx = i; cvvShow = cv[i]?.result ? 'result' : 'original'; cvvCmp = 'orig'; $('#cvvStatus').textContent = ''; openModal(cvvDlg); renderCvView(); }
+onTap($('#cvvClose'), () => closeModal(cvvDlg));
+onTap($('#cvvBack'), () => closeModal(cvvDlg));
 $('#cvvPrev').addEventListener('click', () => { if (cvvIdx > 0) { cvvIdx--; cvvShow = cv[cvvIdx].result ? 'result' : 'original'; renderCvView(); } });
 $('#cvvNext').addEventListener('click', () => { if (cvvIdx < cv.length - 1) { cvvIdx++; cvvShow = cv[cvvIdx].result ? 'result' : 'original'; renderCvView(); } });
 document.querySelectorAll('#cvView [data-show]').forEach(b => b.addEventListener('click', () => { cvvShow = b.dataset.show; renderCvView(); }));
@@ -848,7 +875,7 @@ const viewer = { i: -1, fi: 0 };
 const dlg = $('#viewer');
 async function openViewer(i, fi) {
   viewer.i = i; viewer.fi = fi;
-  dlg.showModal();
+  openModal(dlg);
   await refreshViewer();
 }
 async function refreshViewer() {
@@ -905,7 +932,8 @@ $('#vPng').addEventListener('click', async () => {
   const blob = await (await fetch(url)).blob();
   await saveBlob(blob, `${d.card.faces[viewer.fi].name.replace(/[^\w\- ]+/g, '').trim()}.png`);
 });
-$('#vClose').addEventListener('click', () => dlg.close());
+onTap($('#vClose'), () => closeModal(dlg));
+onTap($('#vX'), () => closeModal(dlg));
 dlg.addEventListener('close', () => { viewer.i = -1; });
 
 // ---------- frame tab ----------

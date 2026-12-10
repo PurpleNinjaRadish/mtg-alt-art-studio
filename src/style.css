@@ -135,10 +135,11 @@ input[type=range] { width: 100%; accent-color: var(--gold); }
 .recent .item small { color: var(--muted); display: block; }
 .recent .item .btn { padding: 5px 10px; font-size: 13px; }
 #cvView { width: min(1100px, 98vw); }
-.cvv { padding: 12px 14px; max-height: 94vh; overflow: auto; }
-.cvv-head { display: flex; align-items: center; gap: 8px; position: sticky; top: -12px; background: var(--panel); padding: 4px 0 8px; z-index: 2; }
+.cvv { display: flex; flex-direction: column; max-height: 94vh; max-height: 94dvh; overflow: hidden; }
+.cvv-head { flex: none; display: flex; align-items: center; gap: 8px; background: var(--panel); padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.cvv-head .btn { min-width: 44px; min-height: 44px; justify-content: center; font-size: 20px; padding: 6px 12px; }
 .cvv-head strong { font-family: "Cinzel", serif; font-size: 18px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cvv-body { display: grid; grid-template-columns: minmax(220px, 360px) 1fr; gap: 16px; align-items: start; }
+.cvv-body { display: grid; grid-template-columns: minmax(220px, 360px) 1fr; gap: 16px; align-items: start; overflow: auto; padding: 12px 14px 18px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .cvv-img img { width: 100%; aspect-ratio: 63/88; border-radius: 12px; background: #000; object-fit: contain; }
 .seg { display: flex; gap: 4px; background: var(--panel2); border-radius: 10px; padding: 3px; margin-top: 8px; }
 .seg button { flex: 1; background: transparent; border: 0; color: var(--muted); padding: 7px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; }
@@ -162,3 +163,14 @@ input[type=range] { width: 100%; accent-color: var(--gold); }
 }
 .dx-soft { color: #8a7f6c; font-style: italic; }
 .legend .dx-soft { background: #f6f1e4; border-radius: 3px; padding: 0 3px; }
+/* big, reliable close controls */
+.xbtn { flex: none; width: 52px; height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel2); color: var(--text);
+  font-size: 26px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.xbtn:active { background: #3a3150; }
+.xbtn.floating { position: absolute; top: 10px; right: 10px; z-index: 5; }
+.back-btn { width: 100%; justify-content: center; min-height: 52px; font-size: 17px; margin-top: 12px; }
+dialog button, dialog select, dialog a.btn { touch-action: manipulation; }
+dialog { position: fixed; }
+#viewer { padding: 0; }
+#viewer .viewer-body { padding-top: 70px; }
+@media (min-width: 761px) { #viewer .viewer-body { padding-top: 16px; padding-right: 74px; } }
