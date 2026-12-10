@@ -228,7 +228,7 @@ let cvStop = false;
 let cvBusy = false;
 let cvBusyProcess = false;
 const cvSave = () => store.set('cv-session', cv.map(({ canvas: _c, ...e }) => e)).catch(() => {});
-const MODE_LABEL = { rebuild: 'Rebuild with Scryfall text', original: 'Keep original (upscaled)', aifix: 'AI fix text' };
+const MODE_LABEL = { rebuild: 'Rebuild with Scryfall text', original: 'Keep original (upscaled)', aifix: 'AI-fixed image (API or Gemini app)' };
 function urlToCanvas(url) {
   return new Promise((res, rej) => {
     const im = new Image();
@@ -310,10 +310,10 @@ function cvTile(e) {
     <img src="${e.result || e.img}" alt="${esc(e.name || 'card')}" data-act="open" title="Open: compare text and preview" />
     <div class="side">
       <input value="${esc(e.card ? e.card.name : e.name)}" list="cvNames" data-act="name" placeholder="Card name" aria-label="Card name" />
-      <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${e.result ? '<span class="badge ok">Processed</span>' : ''}${st}</div>${missLine}
+      <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${e.result ? '<span class="badge ok">Processed</span>' : ''}${e.geminiPending ? '<span class="badge gem">Waiting for Gemini</span>' : ''}${e.fixedBy === 'gemini-app' ? '<span class="badge gem">Fixed in Gemini</span>' : ''}${st}</div>${missLine}
       <select data-act="mode">${Object.entries(MODE_LABEL).map(([k, v]) => `<option value="${k}" ${e.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <select data-act="crop" ${e.mode === 'rebuild' ? '' : 'hidden'}>${Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}" ${e.crop === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
-      <div class="mini"><button class="btn ghost" data-act="open">Compare</button><button class="btn ghost" data-act="read">Re-read</button><button class="btn ghost" data-act="match" title="Make a Frame preset from this card's border and colors">Match frame</button></div>
+      <div class="mini"><button class="btn ghost" data-act="open">Compare</button><button class="btn ghost" data-act="read">Re-read</button><button class="btn ghost" data-act="gemini" title="Fix the text in the Gemini app">Gemini</button><button class="btn ghost" data-act="match" title="Make a Frame preset from this card's border and colors">Match frame</button></div>
     </div>
     <button class="x" data-act="remove" aria-label="Remove card">×</button>
   </div>`;
@@ -402,9 +402,10 @@ $('#cvList').addEventListener('change', async ev => {
   cvSave(); updateCvTile(e);
 });
 $('#cvList').addEventListener('click', async ev => {
-  const el = ev.target.closest('[data-act]'); if (!el || !['open', 'read', 'remove', 'match'].includes(el.dataset.act)) return;
+  const el = ev.target.closest('[data-act]'); if (!el || !['open', 'read', 'remove', 'match', 'gemini'].includes(el.dataset.act)) return;
   const e = cv.find(x => x.id === el.closest('.cv-item').dataset.id); if (!e) return;
   if (el.dataset.act === 'open') { openCvView(cv.indexOf(e)); return; }
+  if (el.dataset.act === 'gemini') { openCvView(cv.indexOf(e)); sendToGemini(e); return; }
   if (el.dataset.act === 'match') {
     const name = await matchAndSave(await urlToCanvas(e.img), `Matched · ${e.card?.name || e.source || 'card'}`);
     if (name) {
@@ -660,7 +661,7 @@ async function renderCvView() {
     catch (err) { $('#cvvStatus').textContent = err.message; img.src = e.img; }
   }
 }
-function openCvView(i) { cvvIdx = i; cvvShow = cv[i]?.result ? 'result' : 'original'; cvvCmp = 'orig'; $('#cvvStatus').textContent = ''; openModal(cvvDlg); renderCvView(); }
+function openCvView(i) { $('#cvvGemSteps').hidden = !cv[i]?.geminiPending; cvvIdx = i; cvvShow = cv[i]?.result ? 'result' : 'original'; cvvCmp = 'orig'; $('#cvvStatus').textContent = ''; openModal(cvvDlg); renderCvView(); }
 onTap($('#cvvClose'), () => closeModal(cvvDlg));
 onTap($('#cvvBack'), () => closeModal(cvvDlg));
 $('#cvvPrev').addEventListener('click', () => { if (cvvIdx > 0) { cvvIdx--; cvvShow = cv[cvvIdx].result ? 'result' : 'original'; renderCvView(); } });
@@ -681,6 +682,134 @@ $('#cvvMatch').addEventListener('click', async () => {
   const name = await matchAndSave(await urlToCanvas(e.img), `Matched · ${e.card?.name || e.source || 'card'}`);
   if (name) { cv.forEach(x => { if (x.mode === 'rebuild') x.result = null; }); renderCvList(); cvvShow = 'result'; $('#cvvStatus').textContent = `Saved preset “${name}”.`; renderCvView(); }
 });
+
+// ---------- Fix in the Gemini app (free with a Gemini subscription) ----------
+function geminiPromptFor(e) {
+  return fixPrompt(e.card.faces[0], { reminder: frame.showReminder !== false, flavor: frame.showFlavor !== false })
+    + '\nEdit the attached image. Reply with only the finished card image.';
+}
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch { /* fall through */ }
+  try {
+    const ta = Object.assign(document.createElement('textarea'), { value: t }); document.body.appendChild(ta);
+    ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok;
+  } catch { return false; }
+}
+async function sendToGemini(e) {
+  const st = $('#cvvStatus');
+  if (!e.card) { st.textContent = 'Type the card name first so the prompt has the right Scryfall text.'; st.className = 'status err'; return; }
+  const prompt = geminiPromptFor(e);
+  const copied = await copyText(prompt);
+  e.geminiPending = Date.now(); cvSave(); updateCvTile(e);
+  $('#cvvGemSteps').hidden = false;
+  const blob = await (await fetch(e.img)).blob();
+  const fname = `${safeName(e.card.name)} - fix text.jpg`;
+  try {
+    if (isNative()) {
+      const { Filesystem, Directory } = await import('@capacitor/filesystem');
+      const { Share } = await import('@capacitor/share');
+      const { uri } = await Filesystem.writeFile({ path: `gemini/${fname}`, data: e.img.split(',')[1], directory: Directory.Cache, recursive: true });
+      await Share.share({ title: `Fix ${e.card.name}`, text: prompt, files: [uri], dialogTitle: 'Send to Gemini' });
+    } else {
+      const file = new File([blob], fname, { type: 'image/jpeg' });
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], text: prompt, title: `Fix ${e.card.name}` });
+      else { await saveBlob(blob, fname); window.open('https://gemini.google.com/app', '_blank', 'noopener'); }
+    }
+    st.className = 'status';
+    st.textContent = `${copied ? 'Prompt copied. ' : ''}Sent “${e.card.name}” to Gemini. Bring the fixed image back with Share › Alt-Art Studio, Load fixed image, or Paste image.`;
+  } catch (err) {
+    if (/cancel|abort/i.test(err.message || err.name)) { st.textContent = 'Share cancelled.'; return; }
+    st.textContent = 'Could not open the share sheet: ' + err.message; st.className = 'status err';
+  }
+}
+// Use an image coming back from Gemini (or anywhere) as this card's fixed version.
+async function applyFixedImage(e, dataUrl, by = 'gemini-app') {
+  e.status = 'fixing'; updateCvTile(e);
+  try {
+    const up = await upscaleCard(await urlToCanvas(dataUrl));
+    e.fixed = up.toDataURL('image/jpeg', 0.93);
+    e.fixedBy = by;
+    const ocr = await readCard(up);
+    e.fixOcr = ocr.text;
+    e.fixScore = e.card ? textMatch(e.card, `${ocr.top}\n${ocr.text}`) : null;
+    e.mode = 'aifix'; e.modeUser = true; e.result = null; e.geminiPending = null; e.err = null;
+  } catch (err) { e.err = 'Could not use that image: ' + err.message; }
+  finally { e.status = 'done'; await cvSave(); updateCvTile(e); terminateOcr(); }
+  if (cvvDlg.open && cv[cvvIdx] === e) { cvvShow = 'fixed'; cvvCmp = 'fixed'; $('#cvvGemSteps').hidden = true; renderCvView(); }
+  const pct = e.fixScore != null ? ` Its text now matches Scryfall ${Math.round(e.fixScore * 100)}%.` : '';
+  cvStatus(`Fixed image added to “${e.card?.name || 'card'}”.${pct}`);
+  if (cvvDlg.open) { $('#cvvStatus').className = 'status'; $('#cvvStatus').textContent = `Fixed image added.${pct}`; }
+  return e;
+}
+// Decide which card an incoming image belongs to.
+const pickDlg = $('#pickCard');
+let pickResolve = null;
+function chooseCard(dataUrl) {
+  const pending = cv.filter(x => x.geminiPending).sort((a, b) => b.geminiPending - a.geminiPending);
+  const list = pending.length ? pending : cv;
+  $('#pickImg').src = dataUrl;
+  $('#pickList').innerHTML = list.map(x => `<button data-id="${x.id}"><img src="${x.img}" alt="" /><span>${esc(x.card?.name || x.name || 'Unmatched card')}<small>${x.geminiPending ? 'waiting for Gemini' : esc(x.source || '')}</small></span></button>`).join('');
+  return new Promise(res => { pickResolve = res; openModal(pickDlg); });
+}
+$('#pickList').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-id]'); if (!b) return;
+  const e = cv.find(x => x.id === b.dataset.id);
+  const r = pickResolve; pickResolve = null; closeModal(pickDlg); r?.(e);
+});
+onTap($('#pickClose'), () => closeModal(pickDlg));
+pickDlg.addEventListener('close', () => { const r = pickResolve; pickResolve = null; r?.(null); });
+async function routeIncoming(dataUrl) {
+  if (!cv.length) { alert('Got an image, but there are no converted cards yet. Split a sheet first, then use Load fixed image.'); return; }
+  showTab('convert');
+  let target = null;
+  const pending = cv.filter(x => x.geminiPending);
+  if (cvvDlg.open && cv[cvvIdx]) target = cv[cvvIdx];
+  else if (pending.length === 1) target = pending[0];
+  else target = await chooseCard(dataUrl);
+  if (!target) return;
+  if (!cvvDlg.open || cv[cvvIdx] !== target) openCvView(cv.indexOf(target));
+  await applyFixedImage(target, dataUrl);
+}
+$('#cvvGemini').addEventListener('click', () => sendToGemini(cv[cvvIdx]));
+$('#cvvLoadFixed').addEventListener('change', async ev => {
+  const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
+  await applyFixedImage(cv[cvvIdx], await readFileAsDataURL(f));
+});
+$('#cvvPaste').addEventListener('click', async () => {
+  const st = $('#cvvStatus');
+  try {
+    const items = await navigator.clipboard.read();
+    for (const it of items) {
+      const t = it.types.find(x => x.startsWith('image/'));
+      if (t) { await applyFixedImage(cv[cvvIdx], await readFileAsDataURL(await it.getType(t))); return; }
+    }
+    st.textContent = 'No image on the clipboard. In Gemini, long-press the image and choose Copy, then try again.'; st.className = 'status err';
+  } catch {
+    st.textContent = 'The app wasn’t allowed to read the clipboard. Save the image and use Load fixed image instead.'; st.className = 'status err';
+  }
+});
+// Android: images shared into the app land in files/incoming/
+let incomingBusy = false;
+async function checkIncoming() {
+  if (!isNative() || incomingBusy) return;
+  incomingBusy = true;
+  try {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    let files = [];
+    try { files = (await Filesystem.readdir({ path: 'incoming', directory: Directory.Data })).files || []; } catch { return; }
+    files = files.map(f => (typeof f === 'string' ? f : f.name)).filter(n => /\.(png|jpe?g|webp)$/i.test(n)).sort();
+    for (const name of files) {
+      const { data } = await Filesystem.readFile({ path: `incoming/${name}`, directory: Directory.Data });
+      await Filesystem.deleteFile({ path: `incoming/${name}`, directory: Directory.Data }).catch(() => {});
+      const mime = /png$/i.test(name) ? 'image/png' : /webp$/i.test(name) ? 'image/webp' : 'image/jpeg';
+      const b64 = typeof data === 'string' ? data : await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(data); });
+      await routeIncoming(`data:${mime};base64,${b64}`);
+    }
+  } finally { incomingBusy = false; }
+}
+window.addEventListener('altart-shared-image', () => checkIncoming());
+window.altArtReceiveImage = routeIncoming; // same path the Android share uses (handy for testing)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkIncoming(); });
 
 // ---------- export settings ----------
 const EXPORT_MODES = isNative()
@@ -1261,6 +1390,7 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
   showStyle();
   showProvider();
   refreshExportUI();
+  setTimeout(checkIncoming, 600);
   const q = new URLSearchParams(location.search);
   if (q.get('code') && localStorage.getItem('or-pkce')) {
     history.replaceState(null, '', location.pathname);

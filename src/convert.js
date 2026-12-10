@@ -293,8 +293,15 @@ async function ocrWorker() {
   })();
   return workerP;
 }
-export async function terminateOcr() {
-  if (workerP) { const w = await workerP; await w.terminate(); workerP = null; }
+// Free the OCR engine once it has been idle for a bit (never while a read is running).
+let idleTimer = null, reading = 0;
+export function terminateOcr() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(async () => {
+    if (reading || !workerP) return;
+    const p = workerP; workerP = null;
+    try { (await p).terminate(); } catch { /* already gone */ }
+  }, 15000);
 }
 
 // Light preprocessing: grayscale + contrast stretch helps on dark frames.
@@ -308,8 +315,22 @@ function ocrPrep(canvas, scale = 1.6) {
 }
 
 export async function readCard(cardCanvas) {
+  clearTimeout(idleTimer);
+  reading++;
+  try { return await readCardInner(cardCanvas); } finally { reading--; }
+}
+async function readCardInner(cardCanvas) {
   const w = await ocrWorker();
-  const { data } = await w.recognize(ocrPrep(cardCanvas));
+  const prepped = ocrPrep(cardCanvas);
+  let { data } = await w.recognize(prepped);
+  // cards with little text can confuse the page-layout step: retry in sparse-text mode
+  if ((data.text || '').replace(/[^A-Za-z]/g, '').length < 25) {
+    try {
+      await w.setParameters({ tessedit_pageseg_mode: '11' });
+      const second = (await w.recognize(prepped)).data;
+      if ((second.text || '').replace(/[^A-Za-z]/g, '').length > (data.text || '').replace(/[^A-Za-z]/g, '').length) data = second;
+    } finally { await w.setParameters({ tessedit_pageseg_mode: '3' }); }
+  }
   // also read the name bar on its own — big text, best odds
   const band = canvasOf(cardCanvas.width, cardCanvas.height * 0.11);
   band.getContext('2d').drawImage(cardCanvas, 0, cardCanvas.height * 0.025, cardCanvas.width, band.height, 0, 0, band.width, band.height);

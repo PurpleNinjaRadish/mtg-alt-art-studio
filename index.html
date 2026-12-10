@@ -66,7 +66,7 @@
         <button id="cvAdd" class="btn">Add to deck</button>
         <button id="cvStop" class="btn ghost" hidden>Stop</button>
         <label class="lbl inline">Set all to
-          <select id="cvModeAll"><option value="">—</option><option value="auto">Best choice per card</option><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI fix text</option></select></label>
+          <select id="cvModeAll"><option value="">—</option><option value="auto">Best choice per card</option><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI-fixed image (API or Gemini app)</option></select></label>
         <button id="cvClear" class="btn ghost danger">Clear</button>
       </div>
       <div class="row cv-opts">
@@ -413,7 +413,7 @@
           <div id="cvvBadges" class="badges"></div>
           <div class="grid2">
             <label class="lbl">Output
-              <select id="cvvMode"><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI fix text</option></select></label>
+              <select id="cvvMode"><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI-fixed image (API or Gemini app)</option></select></label>
             <label class="lbl" id="cvvCropWrap">Art area
               <select id="cvvCrop"></select></label>
           </div>
@@ -424,6 +424,19 @@
             <div><h5>Read from the card</h5><div id="cvvRead" class="cmp-text"></div></div>
             <div><h5>Scryfall</h5><div id="cvvSf" class="cmp-text"></div></div>
           </div>
+          <div class="gem-box">
+            <h4>Fix the text in the Gemini app (free with your subscription)</h4>
+            <div class="row">
+              <button id="cvvGemini" class="btn primary">Fix in Gemini app</button>
+              <label class="file btn ghost">Load fixed image<input type="file" id="cvvLoadFixed" accept="image/*" hidden /></label>
+              <button id="cvvPaste" class="btn ghost">Paste image</button>
+            </div>
+            <ol id="cvvGemSteps" class="hint small gem-steps" hidden>
+              <li>Choose <b>Gemini</b> in the share sheet. The fix prompt is also copied, so long-press the message box and Paste if it isn't filled in.</li>
+              <li>Send it and wait for the fixed card.</li>
+              <li>On the image tap <b>Share</b> and pick <b>Alt-Art Studio</b>. Or save the image and tap <b>Load fixed image</b>, or copy it and tap <b>Paste image</b>.</li>
+            </ol>
+          </div>
           <div class="row">
             <button id="cvvReread" class="btn ghost">Re-read text</button>
             <button id="cvvMatch" class="btn ghost">Match frame</button>
@@ -432,6 +445,16 @@
           <div id="cvvStatus" class="status"></div>
           <button id="cvvBack" class="btn back-btn">← Back to cards</button>
         </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="pickCard">
+    <div class="pick">
+      <div class="cvv-head"><strong>Which card is this fixed image for?</strong><button id="pickClose" class="xbtn" aria-label="Cancel">✕</button></div>
+      <div class="pick-body">
+        <img id="pickImg" alt="Shared image" />
+        <div id="pickList" class="pick-list"></div>
       </div>
     </div>
   </dialog>

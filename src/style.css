@@ -176,3 +176,15 @@ dialog { position: fixed; }
 @media (min-width: 761px) { #viewer .viewer-body { padding-top: 16px; padding-right: 74px; } }
 .cv-opts { margin: 4px 0; gap: 14px; }
 .cmp-text .dx-soft { color: #9a8f7c; font-style: italic; }
+.gem-box { background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 4px 12px 8px; margin-top: 12px; }
+.gem-box h4 { margin: 8px 0 0; font-size: 14px; color: var(--gold2); }
+.gem-steps { margin: 6px 0 0 18px; padding: 0; line-height: 1.5; }
+#pickCard { width: min(720px, 96vw); padding: 0; }
+.pick { display: flex; flex-direction: column; max-height: 92dvh; }
+.pick-body { display: flex; gap: 12px; padding: 12px; overflow: auto; flex-wrap: wrap; }
+.pick-body > img { width: 140px; aspect-ratio: 63/88; object-fit: cover; border-radius: 8px; flex: none; }
+.pick-list { flex: 1; min-width: 220px; display: grid; gap: 8px; }
+.pick-list button { display: flex; gap: 10px; align-items: center; text-align: left; background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 6px; font: inherit; cursor: pointer; min-height: 56px; touch-action: manipulation; }
+.pick-list button img { width: 40px; aspect-ratio: 63/88; object-fit: cover; border-radius: 4px; }
+.pick-list button small { display: block; color: var(--muted); }
+.badge.gem { background: #23324d; color: #9cc3ff; }
