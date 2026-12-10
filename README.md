@@ -76,6 +76,16 @@ Google and OpenAI don't let outside apps use a Gemini or ChatGPT *subscription*,
 
 You can pick the model on the Style tab. The default is Nano Banana 2.1 (`gemini-nano-banana-2.1`); the others are Nano Banana 2 (`gemini-3.1-flash-image`), 2 Lite (`gemini-3.1-flash-lite-image`) and Pro (`gemini-3-pro-image`). Image generation needs a Gemini API key with billing enabled.
 
+## Share to Alt-Art Studio (Android)
+
+From any app, tap **Share** (or **Open with** in a file manager) and pick **Alt-Art Studio**:
+
+- **Decklists** (.txt, .csv or plain text from Moxfield, ManaBox, Archidekt, Deckbox, TCGplayer, Dragon Shield…) go to the **Deck** list and are checked on Scryfall right away. CSV exports keep set codes and collector numbers. If you already have a deck list, the app asks whether to replace it or add to it.
+- **PDFs and images** open in **Convert** and are split into cards automatically.
+- **An image while a card is waiting on Gemini** is attached to that card as its fix. If more than one is waiting, the app asks which card, or whether to split it as a new sheet instead.
+
+On a computer you can drag and drop the same files onto the web app.
+
 ## Where exported files go
 
 Set this in ⚙ Settings › **Export & files**, which shows the exact location and a list of recent exports.

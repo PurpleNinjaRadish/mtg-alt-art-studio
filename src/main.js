@@ -1,6 +1,6 @@
 import { TITLE_FONTS, BODY_FONTS, loadFonts, registerCustomFont, customFonts } from './fonts.js';
 import './style.css';
-import { parseDecklist, countCards } from './deck.js';
+import { parseDecklist, countCards, csvToDecklist, looksLikeCsv } from './deck.js';
 import { lookupDeck, fuzzyCard, exactCard, autocomplete } from './scryfall.js';
 import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, identify, textMatch, textCompare, fixPrompt, terminateOcr, compareOpts, stripReminder } from './convert.js';
 import { MODELS, buildPrompt, detectServer } from './gemini.js';
@@ -744,28 +744,29 @@ async function applyFixedImage(e, dataUrl, by = 'gemini-app') {
 // Decide which card an incoming image belongs to.
 const pickDlg = $('#pickCard');
 let pickResolve = null;
-function chooseCard(dataUrl) {
+function chooseCard(dataUrl, { allowNew = false } = {}) {
   const pending = cv.filter(x => x.geminiPending).sort((a, b) => b.geminiPending - a.geminiPending);
   const list = pending.length ? pending : cv;
   $('#pickImg').src = dataUrl;
-  $('#pickList').innerHTML = list.map(x => `<button data-id="${x.id}"><img src="${x.img}" alt="" /><span>${esc(x.card?.name || x.name || 'Unmatched card')}<small>${x.geminiPending ? 'waiting for Gemini' : esc(x.source || '')}</small></span></button>`).join('');
+  $('#pickList').innerHTML = (allowNew ? `<button data-new="1"><span style="font-size:26px;width:40px;text-align:center">＋</span><span>Split it as a new card sheet<small>add it to Convert instead</small></span></button>` : '') + list.map(x => `<button data-id="${x.id}"><img src="${x.img}" alt="" /><span>${esc(x.card?.name || x.name || 'Unmatched card')}<small>${x.geminiPending ? 'waiting for Gemini' : esc(x.source || '')}</small></span></button>`).join('');
   return new Promise(res => { pickResolve = res; openModal(pickDlg); });
 }
 $('#pickList').addEventListener('click', ev => {
-  const b = ev.target.closest('[data-id]'); if (!b) return;
-  const e = cv.find(x => x.id === b.dataset.id);
+  const b = ev.target.closest('[data-id],[data-new]'); if (!b) return;
+  const e = b.dataset.new ? 'new' : cv.find(x => x.id === b.dataset.id);
   const r = pickResolve; pickResolve = null; closeModal(pickDlg); r?.(e);
 });
 onTap($('#pickClose'), () => closeModal(pickDlg));
 pickDlg.addEventListener('close', () => { const r = pickResolve; pickResolve = null; r?.(null); });
-async function routeIncoming(dataUrl) {
+async function routeIncoming(dataUrl, { allowNew = false } = {}) {
   if (!cv.length) { alert('Got an image, but there are no converted cards yet. Split a sheet first, then use Load fixed image.'); return; }
   showTab('convert');
   let target = null;
   const pending = cv.filter(x => x.geminiPending);
-  if (cvvDlg.open && cv[cvvIdx]) target = cv[cvvIdx];
-  else if (pending.length === 1) target = pending[0];
-  else target = await chooseCard(dataUrl);
+  if (cvvDlg.open && cv[cvvIdx] && !allowNew) target = cv[cvvIdx];
+  else if (pending.length === 1 && !allowNew) target = pending[0];
+  else target = await chooseCard(dataUrl, { allowNew });
+  if (target === 'new') return 'new';
   if (!target) return;
   if (!cvvDlg.open || cv[cvvIdx] !== target) openCvView(cv.indexOf(target));
   await applyFixedImage(target, dataUrl);
@@ -788,25 +789,104 @@ $('#cvvPaste').addEventListener('click', async () => {
     st.textContent = 'The app wasn’t allowed to read the clipboard. Save the image and use Load fixed image instead.'; st.className = 'status err';
   }
 });
-// Android: images shared into the app land in files/incoming/
+// ---------- Share to Alt-Art Studio ----------
+// Anything shared or opened into the app: decklists (.txt/.csv/plain text) go to Deck,
+// PDFs and images go to Convert, and an image can also be a fix for a card waiting on Gemini.
+const DECK_EXT = /\.(txt|csv|dek|dec|mwdeck|text)$/i, IMG_EXT = /\.(png|jpe?g|webp|gif|bmp)$/i;
+function sniffKind(name, bytes) {
+  if (/\.pdf$/i.test(name) || (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) return 'pdf';
+  if (IMG_EXT.test(name) || (bytes[0] === 0x89 && bytes[1] === 0x50) || (bytes[0] === 0xff && bytes[1] === 0xd8) || (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57)) return 'image';
+  if (DECK_EXT.test(name)) return 'deck';
+  // unknown: treat readable text as a decklist
+  const sample = bytes.slice(0, 2000);
+  const printable = sample.filter(c => c === 9 || c === 10 || c === 13 || (c >= 32 && c < 127) || c >= 160).length;
+  return sample.length && printable / sample.length > 0.95 ? 'deck' : 'other';
+}
+const mimeFor = (name, kind) => kind === 'pdf' ? 'application/pdf' : /png$/i.test(name) ? 'image/png' : /webp$/i.test(name) ? 'image/webp' : /gif$/i.test(name) ? 'image/gif' : 'image/jpeg';
+
+async function applyDecklist(text, label) {
+  const isCsv = looksLikeCsv(text, label);
+  const conv = isCsv ? csvToDecklist(text) : { text: text.trim(), count: text.trim().split(/\n/).length, format: 'text' };
+  if (!conv.text) { alert(`“${label}” doesn't look like a decklist.`); return; }
+  const t = $('#deckText');
+  let replace = true;
+  if (t.value.trim()) replace = confirm(`Replace your current deck list with “${label}”?\n\nOK = replace it\nCancel = add these cards to it`);
+  t.value = replace ? conv.text : `${t.value.trim()}\n\n// From ${label}\n${conv.text}`;
+  LS.set('deckText', t.value);
+  showTab('deck');
+  $('#deckStatus').className = 'status';
+  $('#deckStatus').textContent = `${replace ? 'Loaded' : 'Added'} ${label}${isCsv ? ' (CSV)' : ''}. Checking with Scryfall…`;
+  await checkDeck();
+}
+
+async function sendToConvert(files) {
+  cvFiles = files;
+  $('#cvFileNames').textContent = files.map(f => f.name).join(', ');
+  $('#cvSplit').disabled = false;
+  showTab('convert');
+  while (cvBusy) await new Promise(r => setTimeout(r, 300));
+  cvStatus(`Received ${files.length} file(s) — splitting…`);
+  $('#cvSplit').click();
+}
+
+// files: [{ name, bytes: Uint8Array }]
+async function receiveFiles(files) {
+  const decks = [], sheets = [], images = [];
+  for (const f of files) {
+    const kind = sniffKind(f.name, f.bytes);
+    if (kind === 'deck') decks.push(f);
+    else if (kind === 'pdf') sheets.push(new File([f.bytes], f.name.replace(/\.bin$/, '.pdf'), { type: 'application/pdf' }));
+    else if (kind === 'image') images.push(f);
+  }
+  const skipped = files.length - decks.length - sheets.length - images.length;
+  if (decks.length) {
+    const text = decks.map(d => new TextDecoder('utf-8').decode(d.bytes)).join('\n');
+    await applyDecklist(text, decks.length === 1 ? decks[0].name : `${decks.length} files`);
+  }
+  // a single image while a card waits on Gemini (or is open) might be its fixed version
+  if (images.length === 1 && !sheets.length && cv.length && (cv.some(x => x.geminiPending) || cvvDlg.open)) {
+    const img = images[0];
+    const url = await readFileAsDataURL(new Blob([img.bytes], { type: mimeFor(img.name, 'image') }));
+    const waiting = cv.filter(x => x.geminiPending);
+    const r = await routeIncoming(url, { allowNew: !(waiting.length === 1 && !cvvDlg.open) });
+    if (r !== 'new') return;
+  }
+  for (const img of images) sheets.push(new File([img.bytes], img.name, { type: mimeFor(img.name, 'image') }));
+  if (sheets.length) await sendToConvert(sheets);
+  if (skipped && !decks.length && !sheets.length) alert('That file type isn’t supported. Share a .txt/.csv decklist, a PDF or an image.');
+}
+window.altArtReceiveFiles = async list => receiveFiles(await Promise.all([...list].map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))));
+
+// Android: shared/opened files land in files/incoming/ as "<time>-<n>__<name>"
 let incomingBusy = false;
 async function checkIncoming() {
   if (!isNative() || incomingBusy) return;
   incomingBusy = true;
   try {
     const { Filesystem, Directory } = await import('@capacitor/filesystem');
-    let files = [];
-    try { files = (await Filesystem.readdir({ path: 'incoming', directory: Directory.Data })).files || []; } catch { return; }
-    files = files.map(f => (typeof f === 'string' ? f : f.name)).filter(n => /\.(png|jpe?g|webp)$/i.test(n)).sort();
-    for (const name of files) {
-      const { data } = await Filesystem.readFile({ path: `incoming/${name}`, directory: Directory.Data });
-      await Filesystem.deleteFile({ path: `incoming/${name}`, directory: Directory.Data }).catch(() => {});
-      const mime = /png$/i.test(name) ? 'image/png' : /webp$/i.test(name) ? 'image/webp' : 'image/jpeg';
+    let names = [];
+    try { names = (await Filesystem.readdir({ path: 'incoming', directory: Directory.Data })).files || []; } catch { return; }
+    names = names.map(f => (typeof f === 'string' ? f : f.name)).sort();
+    if (!names.length) return;
+    const files = [];
+    for (const n of names) {
+      const { data } = await Filesystem.readFile({ path: `incoming/${n}`, directory: Directory.Data });
+      await Filesystem.deleteFile({ path: `incoming/${n}`, directory: Directory.Data }).catch(() => {});
       const b64 = typeof data === 'string' ? data : await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(data); });
-      await routeIncoming(`data:${mime};base64,${b64}`);
+      const bin = atob(b64); const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      files.push({ name: n.includes('__') ? n.slice(n.indexOf('__') + 2) : n, bytes });
     }
+    await receiveFiles(files);
   } finally { incomingBusy = false; }
 }
+// Desktop: drop files anywhere on the page
+window.addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+window.addEventListener('drop', e => {
+  if (!e.dataTransfer?.files?.length) return;
+  e.preventDefault();
+  window.altArtReceiveFiles(e.dataTransfer.files);
+});
 window.addEventListener('altart-shared-image', () => checkIncoming());
 window.altArtReceiveImage = routeIncoming; // same path the Android share uses (handy for testing)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkIncoming(); });
