@@ -9,7 +9,7 @@ import { renderFace, renderBack, W, H, DEFAULT_FRAME, FRAME_PRESETS } from './re
 import { buildPdf } from './pdf.js';
 import { matchFrame } from './frameMatch.js';
 import * as store from './store.js';
-import { saveBlob, readFileAsDataURL, downscale, isNative } from './files.js';
+import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName } from './files.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,8 +22,11 @@ const LS = {
 const settings = Object.assign({
   apiKey: '', serverBase: '', token: '', provider: 'gemini', openaiKey: '', openrouterKey: '', oaModel: 'gpt-image-2', orModel: '', model: MODELS[0].id, stylePrompt: '', concurrency: 2,
   duplex: true, backMode: 'all', marks: true, gap: 0, offX: 0, offY: 0, includeSide: false,
+  exportMode: '', exportFolder: 'AltArtStudio', cvFormat: 'images', imageType: 'png',
 }, LS.get('settings', {}));
-const saveSettings = () => LS.set('settings', settings);
+if (!settings.exportMode) settings.exportMode = isNative() ? 'documents' : 'download';
+configureExport(settings);
+const saveSettings = () => { LS.set('settings', settings); configureExport(settings); };
 
 let frame = { ...DEFAULT_FRAME, ...LS.get('frame-v1', {}) };
 let frameVer = 0;
@@ -99,7 +102,8 @@ function showTab(t) {
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
   if (t === 'art') renderGrid();
   if (t === 'frame') initFramePreview();
-  if (t === 'convert') renderCvList();
+  if (t === 'convert') { renderCvList(); refreshExportUI(); }
+  if (t === 'settings') refreshExportUI();
   window.scrollTo({ top: 0 });
 }
 
@@ -194,6 +198,7 @@ let cvFiles = [];
 let cv = [];            // converted cards
 let cvStop = false;
 let cvBusy = false;
+let cvBusyProcess = false;
 const cvSave = () => store.set('cv-session', cv.map(({ canvas: _c, ...e }) => e)).catch(() => {});
 const MODE_LABEL = { rebuild: 'Rebuild with Scryfall text', original: 'Keep original (upscaled)', aifix: 'AI fix text' };
 function urlToCanvas(url) {
@@ -273,13 +278,13 @@ function cvTile(e) {
   const st = e.status === 'reading' ? '<span class="badge">Reading…</span>' : e.status === 'fixing' ? '<span class="badge">AI fixing…</span>'
     : e.err ? `<span class="badge bad" title="${esc(e.err)}">${esc(e.err.slice(0, 40))}</span>` : '';
   return `<div class="cv-item ${e.card ? '' : 'bad'}" data-id="${e.id}">
-    <img src="${e.showResult && e.result ? e.result : e.img}" alt="${esc(e.name || 'card')}" data-act="toggle" title="Tap to switch original / result" />
+    <img src="${e.result || e.img}" alt="${esc(e.name || 'card')}" data-act="open" title="Open: compare text and preview" />
     <div class="side">
       <input value="${esc(e.card ? e.card.name : e.name)}" list="cvNames" data-act="name" placeholder="Card name" aria-label="Card name" />
-      <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${st}</div>${missLine}
+      <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${e.result ? '<span class="badge ok">Processed</span>' : ''}${st}</div>${missLine}
       <select data-act="mode">${Object.entries(MODE_LABEL).map(([k, v]) => `<option value="${k}" ${e.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <select data-act="crop" ${e.mode === 'rebuild' ? '' : 'hidden'}>${Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}" ${e.crop === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
-      <div class="mini"><button class="btn ghost" data-act="result">${e.showResult ? 'Show original' : 'Show result'}</button><button class="btn ghost" data-act="read">Re-read</button><button class="btn ghost" data-act="match" title="Make a Frame preset from this card's border and colors">Match frame</button></div>
+      <div class="mini"><button class="btn ghost" data-act="open">Compare</button><button class="btn ghost" data-act="read">Re-read</button><button class="btn ghost" data-act="match" title="Make a Frame preset from this card's border and colors">Match frame</button></div>
     </div>
     <button class="x" data-act="remove" aria-label="Remove card">×</button>
   </div>`;
@@ -306,7 +311,7 @@ async function cvReadOne(e) {
   e.status = 'done'; e.result = null; updateCvTile(e);
 }
 async function cvReadAll() {
-  cvStop = false; $('#cvStop').hidden = false; $('#cvRead').disabled = true;
+  cvStop = false; $('#cvStop').hidden = false;
   const todo = cv.filter(e => e.status !== 'done');
   let n = 0;
   for (const e of todo) {
@@ -316,12 +321,11 @@ async function cvReadAll() {
     if (n % 5 === 0) cvSave();
   }
   await cvSave();
-  $('#cvStop').hidden = true; $('#cvRead').disabled = false;
+  $('#cvStop').hidden = !cvBusyProcess;
   const matched = cv.filter(e => e.card).length, differs = cv.filter(e => e.card && e.score < 0.95).length;
   cvStatus(`${matched} of ${cv.length} matched on Scryfall. ${differs ? `${differs} don't fully match Scryfall's text and are set to Rebuild (exact text).` : 'All text matches.'} ${cv.length - matched ? `${cv.length - matched} need a name typed in.` : ''}`);
   terminateOcr();
 }
-$('#cvRead').addEventListener('click', () => { cv.forEach(e => { if (e.status === 'done' && !e.card) e.status = 'new'; }); cvReadAll(); });
 $('#cvStop').addEventListener('click', () => { cvStop = true; });
 $('#cvClear').addEventListener('click', async () => {
   if (cv.length && !confirm('Remove all converted cards from this list? Cards already added to your deck stay.')) return;
@@ -339,28 +343,31 @@ $('#cvList').addEventListener('input', ev => {
   const q = ev.target.value;
   cvAcTimer = setTimeout(async () => { try { $('#cvNames').innerHTML = (await autocomplete(q)).map(n => `<option value="${esc(n)}">`).join(''); } catch { /* offline */ } }, 250);
 });
+async function cvSetName(e, name) {
+  e.name = name.trim();
+  e.card = e.name ? (await exactCard(e.name)) || (await fuzzyCard(e.name)) : null;
+  scoreCv(e); e.status = 'done'; e.result = null;
+  if (e.card) { e.name = e.card.name; e.mode = bestMode(e); }
+}
+function cvSetMode(e, mode) { e.mode = mode; e.result = null; }
+function cvSetCrop(e, crop) { e.crop = crop; e.result = null; }
 $('#cvList').addEventListener('change', async ev => {
   const el = ev.target, item = el.closest('.cv-item'); if (!item) return;
   const e = cv.find(x => x.id === item.dataset.id); if (!e) return;
   const act = el.dataset.act;
-  if (act === 'name') {
-    const name = el.value.trim(); e.name = name;
-    e.card = name ? (await exactCard(name)) || (await fuzzyCard(name)) : null;
-    scoreCv(e);
-    e.status = 'done'; e.result = null; if (e.card) e.mode = bestMode(e);
-  }
-  if (act === 'mode') { e.mode = el.value; e.result = null; }
-  if (act === 'crop') { e.crop = el.value; e.result = null; }
-  if (e.showResult) e.result = await cvOutput(e).catch(err => { e.err = err.message; return null; });
+  if (act === 'name') await cvSetName(e, el.value);
+  if (act === 'mode') cvSetMode(e, el.value);
+  if (act === 'crop') cvSetCrop(e, el.value);
   cvSave(); updateCvTile(e);
 });
 $('#cvList').addEventListener('click', async ev => {
-  const el = ev.target.closest('[data-act]'); if (!el || !['toggle', 'result', 'read', 'remove', 'match'].includes(el.dataset.act)) return;
+  const el = ev.target.closest('[data-act]'); if (!el || !['open', 'read', 'remove', 'match'].includes(el.dataset.act)) return;
   const e = cv.find(x => x.id === el.closest('.cv-item').dataset.id); if (!e) return;
+  if (el.dataset.act === 'open') { openCvView(cv.indexOf(e)); return; }
   if (el.dataset.act === 'match') {
     const name = await matchAndSave(await urlToCanvas(e.img), `Matched · ${e.card?.name || e.source || 'card'}`);
     if (name) {
-      cv.forEach(x => { x.result = null; x.showResult = false; });
+      cv.forEach(x => { if (x.mode === 'rebuild') x.result = null; });
       renderCvList();
       cvStatus(`Saved frame preset “${name}” and switched to it. Cards set to Rebuild now use it — tap “Show result” to compare, or fine-tune it on the Frame tab.`);
     }
@@ -368,17 +375,11 @@ $('#cvList').addEventListener('click', async ev => {
   }
   if (el.dataset.act === 'remove') { cv = cv.filter(x => x !== e); cvSave(); renderCvList(); return; }
   if (el.dataset.act === 'read') { e.card = null; await cvReadOne(e); cvSave(); terminateOcr(); return; }
-  // toggle original/result
-  if (!e.showResult) {
-    if (e.mode === 'aifix' && !e.fixed && !confirm('This sends the card to your image AI to redraw it with the correct text (uses one image credit). Continue?')) return;
-    try { e.result = e.result || await cvOutput(e); e.showResult = true; }
-    catch (err) { e.err = err.message; }
-  } else e.showResult = false;
-  updateCvTile(e);
 });
 
 // The finished card image for one converted entry (W×H data URL).
-async function cvOutput(e, { stamp = true } = {}) {
+async function cvOutput(e, { stamp = true, type = 'image/jpeg' } = {}) {
+  const q = type === 'image/png' ? undefined : 0.93;
   if (e.mode === 'rebuild') {
     if (!e.card) throw new Error('Needs a Scryfall match to rebuild');
     const src = await urlToCanvas(e.img);
@@ -388,7 +389,7 @@ async function cvOutput(e, { stamp = true } = {}) {
     return serialized(async () => {
       await ensureFonts();
       await renderFace(canvas, { face: e.card.faces[0], card: e.card, art: artUrl, faceIndex: 0, frame });
-      return canvas.toDataURL('image/jpeg', 0.93);
+      return canvas.toDataURL(type, q);
     });
   }
   let base = e.img;
@@ -399,7 +400,7 @@ async function cvOutput(e, { stamp = true } = {}) {
   }
   const c = await urlToCanvas(base);
   if (stamp) stampProxy(c);
-  return c.toDataURL('image/jpeg', 0.93);
+  return c.toDataURL(type, q);
 }
 async function cvAiFix(e) {
   const c = await refreshConn();
@@ -410,6 +411,7 @@ async function cvAiFix(e) {
     const up = await upscaleCard(await urlToCanvas(await toDataUrl(raw)));
     e.fixed = up.toDataURL('image/jpeg', 0.93);
     const ocr = await readCard(up);
+    e.fixOcr = ocr.text;
     e.fixScore = textMatch(e.card, `${ocr.top}\n${ocr.text}`);
   } finally { e.status = 'done'; }
 }
@@ -465,27 +467,210 @@ $('#cvAdd').addEventListener('click', async () => {
   cvStatus(`Added ${ready.length} card(s) to your deck. They're on the Art tab and in the Print PDF.${cv.length - ready.length ? ` ${cv.length - ready.length} unmatched card(s) were skipped.` : ''}`);
 });
 
-$('#cvZip').addEventListener('click', async () => {
-  if (!cv.length) { cvStatus('Nothing to download yet.', true); return; }
-  cvStop = false;
-  if (!(await cvRunFixes(cv))) return;
-  const { default: JSZip } = await import('jszip');
-  const zip = new JSZip();
-  let n = 0;
-  for (const e of cv) {
-    n++;
-    cvStatus(`Rendering ${n} of ${cv.length}…`);
-    let url;
-    try { url = await cvOutput(e); }
-    catch { url = await cvOutput({ ...e, mode: 'original' }); }
-    const name = `${String(n).padStart(3, '0')} ${(e.card?.name || e.name || 'card').replace(/[^\w\- ]+/g, '').trim()}.jpg`;
-    zip.file(name, url.split(',')[1], { base64: true });
-  }
-  cvStatus('Zipping…');
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
-  await saveBlob(blob, 'converted-cards.zip');
-  cvStatus(`Saved ${cv.length} card images (63×88 mm at 300 DPI).`);
+// 1 · Process: read & match anything not read yet, run AI fixes, build every finished card.
+async function cvProcess({ quiet = false } = {}) {
+  if (!cv.length) { cvStatus('Split some sheets first.', true); return false; }
+  cvStop = false; cvBusyProcess = true; $('#cvStop').hidden = false; $('#cvProcess').disabled = $('#cvExport').disabled = true;
+  try {
+    const unread = cv.filter(e => e.status !== 'done' || !e.ocr);
+    if (unread.length) await cvReadAll();
+    if (cvStop) return false;
+    if (!(await cvRunFixes(cv))) return false;
+    let n = 0;
+    for (const e of cv) {
+      if (cvStop) return false;
+      cvStatus(`Building finished card ${++n} of ${cv.length}…`);
+      if (!e.result) {
+        try { e.result = await cvOutput(e); e.err = null; }
+        catch (err) { e.err = err.message; e.result = await cvOutput({ ...e, mode: 'original' }); }
+      }
+      updateCvTile(e);
+    }
+    await cvSave();
+    const issues = cv.filter(e => !e.card).length;
+    if (!quiet) cvStatus(`Processed ${cv.length} card(s).${issues ? ` ${issues} without a Scryfall match were kept as originals.` : ''} Tap any card to compare its text, then Export.`);
+    return true;
+  } finally { cvBusyProcess = false; $('#cvStop').hidden = true; $('#cvProcess').disabled = $('#cvExport').disabled = false; }
+}
+$('#cvProcess').addEventListener('click', () => cvProcess());
+
+// 2 · Export: save the finished cards where ⚙ Settings says.
+$('#cvExport').addEventListener('click', async () => {
+  if (!cv.length) { cvStatus('Nothing to export yet.', true); return; }
+  if (cv.some(e => !e.result) && !(await cvProcess({ quiet: true }))) return;
+  $('#cvExport').disabled = true;
+  try {
+    const png = settings.imageType === 'png';
+    const type = png ? 'image/png' : 'image/jpeg', ext = png ? 'png' : 'jpg';
+    const now = new Date(), two = v => String(v).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}${two(now.getMinutes())}`;
+    const batch = `Converted ${stamp}`;
+    let r;
+    if (settings.cvFormat === 'pdf') {
+      const back = settings.duplex && settings.backMode === 'all' ? await renderBackURL() : null;
+      const slots = cv.map(e => ({ front: e.result, back }));
+      cvStatus('Building PDF…');
+      const doc = buildPdf(slots, { duplex: settings.duplex && !!back, gap: settings.gap, marks: settings.marks, backOffsetX: settings.offX, backOffsetY: settings.offY });
+      r = await saveBlob(doc.output('blob'), `${batch}.pdf`, { title: `${batch}.pdf` });
+    } else {
+      const files = [];
+      let n = 0;
+      for (const e of cv) {
+        n++;
+        cvStatus(`Preparing ${n} of ${cv.length}…`);
+        const url = png ? await cvOutput(e, { type }).catch(() => e.result) : e.result;
+        const blob = await (await fetch(url)).blob();
+        files.push({ name: `${String(n).padStart(3, '0')} ${safeName(e.card?.name || e.name || 'card')}.${ext}`, blob });
+      }
+      if (settings.cvFormat === 'zip') {
+        cvStatus('Zipping…');
+        const { default: JSZip } = await import('jszip');
+        const zip = new JSZip();
+        files.forEach(f => zip.file(f.name, f.blob));
+        r = await saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE' }), `${batch}.zip`, { title: `${batch}.zip` });
+      } else {
+        cvStatus(`Saving ${files.length} files…`);
+        r = await saveFiles(files, { sub: batch, title: batch });
+      }
+    }
+    cvStatus(`Saved to ${r.where}${settings.cvFormat === 'images' ? ` (${r.count} files)` : ''}. Change where files go in ⚙ Settings › Export & files.`);
+    refreshExportUI();
+  } catch (err) { cvStatus('Export failed: ' + err.message, true); }
+  finally { $('#cvExport').disabled = false; }
 });
+
+// ---------- compare view ----------
+let cvvIdx = -1, cvvShow = 'original', cvvCmp = 'orig';
+const cvvDlg = $('#cvView');
+$('#cvvCrop').innerHTML = Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+
+function dispTokens(text) {
+  const out = [];
+  String(text || '').split('\n').forEach((line, li) => {
+    if (li) out.push({ nl: true });
+    line.split(/\s+/).filter(Boolean).forEach(t => out.push({ t, k: t.includes('{') ? '' : t.toLowerCase().replace(/[^a-z0-9]/g, '') }));
+  });
+  return out;
+}
+// Word-level diff (longest common subsequence on normalised words).
+function diffMark(a, b) {
+  const A = a.filter(x => x.k), B = b.filter(x => x.k);
+  const n = A.length, m = B.length;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i].k === B[j].k ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i].k === B[j].k) { A[i].same = B[j].same = true; i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+  }
+}
+const renderTokens = (toks, cls) => toks.map(x => x.nl ? '\n' : (x.k && !x.same ? `<span class="${cls}">${esc(x.t)}</span>` : esc(x.t))).join(' ').replace(/ \n /g, '\n');
+
+function scryfallBlocks(face) {
+  const pt = face.power != null ? `${face.power}/${face.toughness}` : face.loyalty != null ? `Loyalty ${face.loyalty}` : face.defense != null ? `Defense ${face.defense}` : '';
+  return [['Name', `${face.name}${face.mana_cost ? '  ' + face.mana_cost : ''}`], ['Type', face.type_line], ['Rules text', face.oracle_text], ['Flavor', face.flavor_text], ['P/T', pt]].filter(([, v]) => v);
+}
+
+async function renderCvView() {
+  const e = cv[cvvIdx]; if (!e) return;
+  $('#cvvTitle').textContent = e.card?.name || e.name || 'Unmatched card';
+  $('#cvvPos').textContent = `${cvvIdx + 1} / ${cv.length}`;
+  $('#cvvName').value = e.card?.name || e.name || '';
+  $('#cvvMode').value = e.mode;
+  $('#cvvCrop').value = e.crop || 'standard';
+  $('#cvvCropWrap').hidden = e.mode !== 'rebuild';
+  $('#cvvLink').hidden = !e.card; if (e.card) $('#cvvLink').href = e.card.scryfall_uri;
+  const segFixed = document.querySelector('#cvView [data-show=fixed]'); segFixed.hidden = !e.fixed;
+  if (cvvShow === 'fixed' && !e.fixed) cvvShow = 'original';
+  document.querySelectorAll('#cvView [data-show]').forEach(b => b.classList.toggle('on', b.dataset.show === cvvShow));
+  const pct = v => `${Math.round(v * 100)}%`;
+  $('#cvvBadges').innerHTML = (e.card ? '<span class="badge ok">✓ Scryfall match</span>' : '<span class="badge bad">No Scryfall match — type the name</span>') +
+    (e.score != null ? `<span class="badge ${e.score >= 0.95 ? 'ok' : e.score >= 0.8 ? 'warn' : 'bad'}">Text ${pct(e.score)}</span>` : '') +
+    (e.fixScore != null ? `<span class="badge ${e.fixScore >= 0.95 ? 'ok' : 'warn'}">AI fixed ${pct(e.fixScore)}</span>` : '');
+  // text comparison
+  $('#cvvCmpTabs').hidden = !e.fixOcr;
+  if (!e.fixOcr) cvvCmp = 'orig';
+  document.querySelectorAll('#cvvCmpTabs [data-cmp]').forEach(b => b.classList.toggle('on', b.dataset.cmp === cvvCmp));
+  const readText = cvvCmp === 'fixed' ? e.fixOcr : e.ocr?.text;
+  if (!readText) $('#cvvRead').innerHTML = '<em>Not read yet — tap Re-read text.</em>';
+  if (!e.card) $('#cvvSf').innerHTML = '<em>Type the card name above to compare.</em>';
+  if (readText && e.card) {
+    const blocks = scryfallBlocks(e.card.faces[0]);
+    const sfToks = blocks.map(([lab, v]) => ({ lab, toks: dispTokens(v) }));
+    const rd = dispTokens(readText.trim());
+    diffMark(rd, sfToks.flatMap(b => b.toks));
+    $('#cvvRead').innerHTML = renderTokens(rd, 'dx-extra');
+    $('#cvvSf').innerHTML = sfToks.map(b => `<span class="lbl2">${b.lab}${b.lab === 'Flavor' ? ' (optional — not scored)' : ''}</span>${renderTokens(b.toks, b.lab === 'Flavor' ? 'dx-soft' : 'dx-miss')}`).join('');
+  } else if (readText) $('#cvvRead').textContent = readText.trim();
+  // picture
+  const img = $('#cvvImg');
+  if (cvvShow === 'original') img.src = e.img;
+  else if (cvvShow === 'fixed') img.src = e.fixed;
+  else {
+    if (e.mode === 'aifix' && !e.fixed) { img.src = e.img; $('#cvvStatus').textContent = 'AI fix hasn’t run yet — press Process, or switch Output.'; return; }
+    try { e.result = e.result || await cvOutput(e); img.src = e.result; updateCvTile(e); }
+    catch (err) { $('#cvvStatus').textContent = err.message; img.src = e.img; }
+  }
+}
+function openCvView(i) { cvvIdx = i; cvvShow = cv[i]?.result ? 'result' : 'original'; cvvCmp = 'orig'; $('#cvvStatus').textContent = ''; cvvDlg.showModal(); renderCvView(); }
+$('#cvvClose').addEventListener('click', () => cvvDlg.close());
+$('#cvvPrev').addEventListener('click', () => { if (cvvIdx > 0) { cvvIdx--; cvvShow = cv[cvvIdx].result ? 'result' : 'original'; renderCvView(); } });
+$('#cvvNext').addEventListener('click', () => { if (cvvIdx < cv.length - 1) { cvvIdx++; cvvShow = cv[cvvIdx].result ? 'result' : 'original'; renderCvView(); } });
+document.querySelectorAll('#cvView [data-show]').forEach(b => b.addEventListener('click', () => { cvvShow = b.dataset.show; renderCvView(); }));
+document.querySelectorAll('#cvvCmpTabs [data-cmp]').forEach(b => b.addEventListener('click', () => { cvvCmp = b.dataset.cmp; renderCvView(); }));
+$('#cvvName').addEventListener('input', ev => {
+  clearTimeout(cvAcTimer);
+  const q = ev.target.value;
+  cvAcTimer = setTimeout(async () => { try { $('#cvNames').innerHTML = (await autocomplete(q)).map(n => `<option value="${esc(n)}">`).join(''); } catch { /* offline */ } }, 250);
+});
+$('#cvvName').addEventListener('change', async ev => { const e = cv[cvvIdx]; await cvSetName(e, ev.target.value); cvSave(); updateCvTile(e); renderCvView(); });
+$('#cvvMode').addEventListener('change', ev => { const e = cv[cvvIdx]; cvSetMode(e, ev.target.value); cvvShow = 'result'; cvSave(); updateCvTile(e); renderCvView(); });
+$('#cvvCrop').addEventListener('change', ev => { const e = cv[cvvIdx]; cvSetCrop(e, ev.target.value); cvvShow = 'result'; cvSave(); updateCvTile(e); renderCvView(); });
+$('#cvvReread').addEventListener('click', async () => { const e = cv[cvvIdx]; $('#cvvStatus').textContent = 'Reading…'; e.card = null; await cvReadOne(e); cvSave(); terminateOcr(); $('#cvvStatus').textContent = ''; renderCvView(); });
+$('#cvvMatch').addEventListener('click', async () => {
+  const e = cv[cvvIdx];
+  const name = await matchAndSave(await urlToCanvas(e.img), `Matched · ${e.card?.name || e.source || 'card'}`);
+  if (name) { cv.forEach(x => { if (x.mode === 'rebuild') x.result = null; }); renderCvList(); cvvShow = 'result'; $('#cvvStatus').textContent = `Saved preset “${name}”.`; renderCvView(); }
+});
+
+// ---------- export settings ----------
+const EXPORT_MODES = isNative()
+  ? [['documents', 'Documents folder (find it in the Files app)'], ['both', 'Documents folder, then open the share sheet'], ['share', 'Share sheet only (Drive, email, …)']]
+  : [['download', 'Browser Downloads folder'], ...(canPickFolder() ? [['folder', 'A folder I choose']] : [])];
+$('#exportMode').innerHTML = EXPORT_MODES.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('');
+if (!EXPORT_MODES.some(([v]) => v === settings.exportMode)) settings.exportMode = EXPORT_MODES[0][0];
+$('#exportMode').value = settings.exportMode;
+$('#exportFolder').value = settings.exportFolder;
+$('#cvFormat').value = settings.cvFormat;
+$('#imageType').value = settings.imageType;
+async function refreshExportUI() {
+  const loc = await describeLocation();
+  const html = `Files are saved to <b>${esc(loc.label)}</b>${loc.path ? `<code>${esc(loc.path)}</code>` : ''}`;
+  $('#exportWhere').innerHTML = html;
+  $('#cvWhere').innerHTML = `Export saves ${settings.cvFormat === 'images' ? 'individual card images' : settings.cvFormat === 'zip' ? 'one ZIP' : 'a print PDF'} to <b>${esc(loc.label)}</b> · change in ⚙ Settings`;
+  $('#webFolderRow').hidden = !(canPickFolder() && settings.exportMode === 'folder');
+  if (!$('#webFolderRow').hidden) {
+    const h = await webFolder();
+    $('#pickFolder').textContent = h ? `Folder: ${h.name} — change…` : 'Choose folder…';
+  }
+  const rec = recentExports();
+  $('#recentList').innerHTML = rec.length ? rec.map((r, i) => `<div class="item"><span>${esc(r.title)}<small>${r.count} file(s) · ${esc(r.where)} · ${new Date(r.at).toLocaleString()}</small></span>${isNative() && r.uris?.length ? `<button class="btn ghost" data-share="${i}">Share</button>` : ''}</div>`).join('')
+    : '<p class="hint small">Nothing exported yet.</p>';
+}
+$('#recentList').addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-share]'); if (!b) return;
+  try { await shareRecent(recentExports()[+b.dataset.share]); } catch (err) { alert('Could not share: ' + err.message); }
+});
+$('#exportMode').addEventListener('change', async e => {
+  settings.exportMode = e.target.value; saveSettings();
+  if (settings.exportMode === 'folder' && !(await webFolder())) { try { await pickWebFolder(); } catch { /* cancelled */ } }
+  refreshExportUI();
+});
+$('#exportFolder').addEventListener('change', e => { settings.exportFolder = safeName(e.target.value) || 'AltArtStudio'; e.target.value = settings.exportFolder; saveSettings(); refreshExportUI(); });
+$('#cvFormat').addEventListener('change', e => { settings.cvFormat = e.target.value; saveSettings(); refreshExportUI(); });
+$('#imageType').addEventListener('change', e => { settings.imageType = e.target.value; saveSettings(); });
+$('#pickFolder').addEventListener('click', async () => { try { await pickWebFolder(); } catch { /* cancelled */ } refreshExportUI(); });
+$('#forgetFolder').addEventListener('click', async () => { await forgetWebFolder(); settings.exportMode = 'download'; $('#exportMode').value = 'download'; saveSettings(); refreshExportUI(); });
 
 // ---------- style tab ----------
 const modelSel = $('#model');
@@ -957,8 +1142,9 @@ async function makePdf(limit) {
     });
     const blob = doc.output('blob');
     const sheets = Math.ceil(out.length / 9);
-    await saveBlob(blob, limit ? 'alt-art-test-sheet.pdf' : 'alt-art-deck.pdf');
-    st.textContent = `PDF ready: ${out.length} cards on ${sheets} sheet(s)${settings.duplex ? ` (${sheets * 2} pages with backs)` : ''}. Print at 100% / Actual size${settings.duplex ? ', two-sided, flip on long edge' : ''}.`;
+    const saved = await saveBlob(blob, limit ? 'alt-art-test-sheet.pdf' : 'alt-art-deck.pdf');
+    refreshExportUI();
+    st.textContent = `Saved to ${saved.where}. PDF: ${out.length} cards on ${sheets} sheet(s)${settings.duplex ? ` (${sheets * 2} pages with backs)` : ''}. Print at 100% / Actual size${settings.duplex ? ', two-sided, flip on long edge' : ''}.`;
   } catch (e) {
     st.textContent = 'PDF failed: ' + e.message; st.className = 'status err';
   } finally { $('#buildPdf').disabled = $('#testPdf').disabled = false; }
@@ -1024,6 +1210,7 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
   backImage = (await store.get('backImage')) || null;
   showStyle();
   showProvider();
+  refreshExportUI();
   const q = new URLSearchParams(location.search);
   if (q.get('code') && localStorage.getItem('or-pkce')) {
     history.replaceState(null, '', location.pathname);

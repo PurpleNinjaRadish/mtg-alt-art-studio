@@ -31,8 +31,10 @@ The **Convert** tab turns PDF pages or images of cards (from Gemini, MPCFill or 
    - **Rebuild with Scryfall text** keeps the card's art and re-typesets it in your Frame style with exact Scryfall text. This is the default whenever the text doesn't fully match.
    - **Keep original** prints the upscaled card as is.
    - **AI fix text** asks your image AI to redraw the card with the correct text, then re-checks it.
-5. **Match frame:** tap it on any converted card, or use *Match a card image…* on the Frame tab. It measures the card's border width and color, frame body, name/type bars, text box, outline and text colors, then saves them as a Frame preset, so rebuilt cards keep the original's look. Fonts aren't detected; pick the closest one on the Frame tab.
-6. **Use them:** add them to your deck for the duplex Print PDF, or download a ZIP of individual 300 DPI card images.
+5. **Compare:** tap any card to open it full size, with the text read from the card next to Scryfall's text. Words on Scryfall but not on the card are highlighted yellow; words on the card but not on Scryfall are struck through in red. You can fix the name, switch the output and art area, and step through cards from here.
+6. **Process, then Export:** **Process** reads anything not yet read, runs any AI fixes and builds every finished card. **Export** saves them as individual card images, one ZIP or a print PDF, wherever ⚙ Settings › *Export & files* says.
+7. **Match frame:** tap it on any converted card, or use *Match a card image…* on the Frame tab. It measures the card's border width and color, frame body, name/type bars, text box, outline and text colors, then saves them as a Frame preset, so rebuilt cards keep the original's look. Fonts aren't detected; pick the closest one on the Frame tab.
+8. **Use them:** add them to your deck for the duplex Print PDF, or download a ZIP of individual 300 DPI card images.
 
 Every exported card carries a small "playtest proxy · not for sale" mark.
 
@@ -72,6 +74,13 @@ Google and OpenAI don't let outside apps use a Gemini or ChatGPT *subscription*,
 
 You can pick the model on the Style tab. The default is Nano Banana 2.1 (`gemini-nano-banana-2.1`); the others are Nano Banana 2 (`gemini-3.1-flash-image`), 2 Lite (`gemini-3.1-flash-lite-image`) and Pro (`gemini-3-pro-image`). Image generation needs a Gemini API key with billing enabled.
 
+## Where exported files go
+
+Set this in ⚙ Settings › **Export & files**, which shows the exact location and a list of recent exports.
+
+- **Android app:** saves to **Internal storage › Documents › AltArtStudio** by default; open it with the Files app. You can also have the share sheet open after saving, or use the share sheet only. Each Convert export gets its own dated subfolder.
+- **Web app:** saves to your browser's Downloads folder or, in Chrome/Edge on a computer, to a folder you choose.
+
 ## Printing tips
 
 - Print at **100% / Actual size**, two-sided, **flip on long edge**.
@@ -80,7 +89,7 @@ You can pick the model on the Style tab. The default is Nano Banana 2.1 (`gemini
 
 ## Builds (GitHub Actions)
 
-- `android.yml`: builds the debug-signed APK on every push to `main` and attaches it to the `latest` release.
+- `android.yml`: builds the APK on every push to `main` and attaches it to the `latest` release. It is signed with a fixed key (`android/app/alt-art-studio-debug.keystore`), so each new APK installs over the previous one.
 - `pages.yml`: publishes the web app to GitHub Pages. If the first run fails, set **Settings → Pages → Source: GitHub Actions** and re-run it.
 - `docker.yml`: pushes `ghcr.io/<owner>/mtg-alt-art-studio:latest` for amd64 and arm64.
 

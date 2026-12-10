@@ -61,14 +61,15 @@
       </div>
 
       <div class="cv-toolbar">
-        <button id="cvRead" class="btn">Read &amp; match all</button>
+        <button id="cvProcess" class="btn primary" title="Read and match every card, run any AI fixes, and build the finished cards">1 · Process</button>
+        <button id="cvExport" class="btn primary" title="Save the finished cards to your export location">2 · Export</button>
+        <button id="cvAdd" class="btn">Add to deck</button>
         <button id="cvStop" class="btn ghost" hidden>Stop</button>
         <label class="lbl inline">Set all to
           <select id="cvModeAll"><option value="">—</option><option value="auto">Best choice per card</option><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI fix text</option></select></label>
-        <button id="cvAdd" class="btn primary">Add to deck</button>
-        <button id="cvZip" class="btn">Download cards (ZIP)</button>
         <button id="cvClear" class="btn ghost danger">Clear</button>
       </div>
+      <p id="cvWhere" class="hint small"></p>
       <div id="cvStatus" class="status"></div>
       <datalist id="cvNames"></datalist>
       <div id="cvList" class="cv-list"></div>
@@ -325,6 +326,26 @@
       <label class="lbl">OpenRouter key (filled in automatically when you sign in)
         <input type="password" id="openrouterKey" autocomplete="off" placeholder="sk-or-…" />
       </label>
+      <div class="card-box export-box">
+        <h3>Export &amp; files</h3>
+        <div id="exportWhere" class="where"></div>
+        <div class="grid2">
+          <label class="lbl">Where to save
+            <select id="exportMode"></select></label>
+          <label class="lbl">Folder name
+            <input type="text" id="exportFolder" maxlength="40" /></label>
+          <label class="lbl">Converted cards export as
+            <select id="cvFormat"><option value="images">Individual card images (one file per card)</option><option value="zip">One ZIP file</option><option value="pdf">Print PDF (3×3 sheets)</option></select></label>
+          <label class="lbl">Image type
+            <select id="imageType"><option value="png">PNG (best quality)</option><option value="jpg">JPG (smaller files)</option></select></label>
+        </div>
+        <div class="row" id="webFolderRow" hidden>
+          <button id="pickFolder" class="btn">Choose folder…</button>
+          <button id="forgetFolder" class="btn ghost">Use Downloads instead</button>
+        </div>
+        <h4>Recent exports</h4>
+        <div id="recentList" class="recent"></div>
+      </div>
       <div class="row">
         <button id="testConn" class="btn">Test connection</button>
         <button id="clearArt" class="btn danger">Delete all generated art</button>
@@ -357,6 +378,52 @@
         </div>
         <div id="vStatus" class="status"></div>
         <button id="vClose" class="btn">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="cvView">
+    <div class="cvv">
+      <div class="cvv-head">
+        <button id="cvvPrev" class="btn ghost" aria-label="Previous card">‹</button>
+        <strong id="cvvTitle"></strong>
+        <span id="cvvPos" class="hint small"></span>
+        <button id="cvvNext" class="btn ghost" aria-label="Next card">›</button>
+        <button id="cvvClose" class="btn">Close</button>
+      </div>
+      <div class="cvv-body">
+        <div class="cvv-img">
+          <img id="cvvImg" alt="Card" />
+          <div class="seg" role="tablist">
+            <button data-show="original" class="on">Original</button>
+            <button data-show="result">Result</button>
+            <button data-show="fixed" hidden>AI fixed</button>
+          </div>
+        </div>
+        <div class="cvv-side">
+          <label class="lbl">Card name (Scryfall)
+            <input type="text" id="cvvName" list="cvNames" autocomplete="off" /></label>
+          <div id="cvvBadges" class="badges"></div>
+          <div class="grid2">
+            <label class="lbl">Output
+              <select id="cvvMode"><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI fix text</option></select></label>
+            <label class="lbl" id="cvvCropWrap">Art area
+              <select id="cvvCrop"></select></label>
+          </div>
+          <div class="cmp-head"><h4>Text comparison</h4>
+            <span class="legend"><span class="dx-miss">on Scryfall, not on the card</span> <span class="dx-extra">on the card, not on Scryfall</span> <span class="dx-soft">flavor (optional)</span></span></div>
+          <div id="cvvCmpTabs" class="seg small" hidden><button data-cmp="orig" class="on">Original card</button><button data-cmp="fixed">AI-fixed card</button></div>
+          <div class="cmp">
+            <div><h5>Read from the card</h5><div id="cvvRead" class="cmp-text"></div></div>
+            <div><h5>Scryfall</h5><div id="cvvSf" class="cmp-text"></div></div>
+          </div>
+          <div class="row">
+            <button id="cvvReread" class="btn ghost">Re-read text</button>
+            <button id="cvvMatch" class="btn ghost">Match frame</button>
+            <a id="cvvLink" class="btn ghost" target="_blank" rel="noopener">Scryfall ↗</a>
+          </div>
+          <div id="cvvStatus" class="status"></div>
+        </div>
       </div>
     </div>
   </dialog>

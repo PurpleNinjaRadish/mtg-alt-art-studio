@@ -3,6 +3,7 @@ dist
 .env
 *.apk
 *.keystore
+!android/app/alt-art-studio-debug.keystore
 android/app/build
 android/build
 android/.gradle
