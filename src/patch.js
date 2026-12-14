@@ -83,19 +83,34 @@ export function measureRegions(canvas, { hasStat = false, override = null } = {}
     }
   }
 
-  // P/T / loyalty box in the bottom-right corner of the text box: find its outline
+  // P/T / loyalty box in the bottom-right corner of the text box. Its top edge (outline or
+  // filled plate) is a long unbroken run of non-paper pixels that reaches the right side of
+  // the box, with plain paper to its left. Lines of rules text never look like that.
   let pt = null;
   if (box && hasStat) {
-    const rx0 = Math.round(box.x + box.w * 0.55), ry0 = Math.round(box.y + box.h * 0.55);
-    const rx1 = Math.round(box.x + box.w), ry1 = Math.min(H - 1, Math.round(box.y + box.h + 30));
-    const inkCol = x => { let n = 0, k = 0; for (let y = ry0; y < ry1; y += 2) { k++; if (dist(px(x, y), boxC) > 60) n++; } return n / k; };
-    let left = null;
-    for (let x = rx0; x < rx1 - 20; x++) if (inkCol(x) > 0.3) { left = x; break; }
-    if (left !== null) {
-      const inkRow = y => { let n = 0, k = 0; for (let x = left; x < rx1 - 4; x += 2) { k++; if (dist(px(x, y), boxC) > 60) n++; } return n / k; };
-      let top = null;
-      for (let y = ry0; y < ry1; y++) if (inkRow(y) > 0.5) { top = y; break; }
-      if (top !== null) pt = { x: left - 8, y: top - 8, w: rx1 - left + 16, h: ry1 - top + 16 };
+    const nb = (x, y) => dist(px(x, y), boxC) > 55;
+    const xR = box.x + box.w, xMin = Math.round(box.x + box.w * 0.5), xMax = Math.min(W - 1, xR + 24);
+    const y0 = Math.round(box.y + box.h * 0.45), y1 = Math.min(H - 1, Math.round(box.y + box.h + 10));
+    for (let y = y0; y < y1 && !pt; y++) {
+      let start = -1, end = -1, gap = 0, best = null;
+      const close = () => { if (start >= 0 && end - start + 1 >= 60 && (!best || end - start > best.e - best.s)) best = { s: start, e: end }; start = -1; gap = 0; };
+      for (let x = xMin; x <= xMax; x++) {
+        if (nb(x, y)) { if (start < 0) start = x; end = x; gap = 0; }
+        else if (start >= 0 && ++gap > 3) close();
+      }
+      close();
+      if (!best || best.e < xR - 60 || best.s < xMin + 10) continue;   // too short, or a full-width edge
+      if (best.e - best.s > box.w * 0.42) continue;                     // a frame line, not a P/T plate
+      if (rowFrac(y, box.x + 15, best.s - 12, boxC, 55) < 0.5) continue; // paper to its left
+      // the plate should continue below this edge on both sides
+      const side = (xa, xb) => [8, 14].every(dy => { for (let x = xa; x <= xb; x++) if (nb(x, y + dy)) return true; return false; });
+      const below = side(best.s - 12, best.s + 6) && side(best.e - 6, Math.min(W - 1, best.e + 12));
+      if (!below) continue;
+      // its sides run straight down for a good while (letters stop after one line)
+      const tall = (xa, xb) => { let n = 0, k = 0; for (let dy = 4; dy <= 40; dy += 2) { if (y + dy >= H) break; k++; for (let x = xa; x <= xb; x++) if (nb(x, y + dy)) { n++; break; } } return k ? n / k : 0; };
+      if (tall(best.s - 10, best.s + 4) < 0.85 || tall(best.e - 4, Math.min(W - 1, best.e + 10)) < 0.85) continue;
+      const bottom = Math.max(y + 56, y1 + 16);
+      pt = { x: best.s - 8, y: y - 8, w: Math.max(best.e, xR) - best.s + 20, h: Math.min(H - (y - 8), bottom - y + 8) };
     }
     // no outline found: keep a typical P/T corner clear anyway
     if (!pt) pt = { x: box.x + box.w - 150, y: box.y + box.h - 66, w: 160, h: 90 };
