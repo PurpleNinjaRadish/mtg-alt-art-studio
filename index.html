@@ -73,6 +73,9 @@
         <span class="hint small">When comparing with Scryfall:</span>
         <label class="check"><input type="checkbox" id="cvIgnoreFlavor" /> Ignore flavor text</label>
         <label class="check"><input type="checkbox" id="cvIgnoreReminder" /> Ignore reminder text (in parentheses)</label>
+        <label class="check"><input type="checkbox" id="cvPatchAuto" /> Auto-apply my patch style</label>
+        <label class="check"><input type="checkbox" id="cvPatchReminder" /> Patched cards: write reminder text</label>
+        <label class="check"><input type="checkbox" id="cvPatchFlavor" /> Patched cards: write flavor text</label>
       </div>
       <div class="row cv-opts">
         <label class="check" title="Gemini Batch API: half price, results usually within minutes (up to 24 h)"><input type="checkbox" class="useBatch" /> AI fixes at half price (batch)</label>
@@ -461,6 +464,42 @@
               <label class="lbl">Bottom <span class="val" id="vPb"></span><input type="range" id="cvvPb" min="50" max="100" step="0.5" /></label>
             </div>
             <p class="hint small">Pink box = the rules-text area being replaced. Move the edges until it covers all of the old text but not the frame.</p>
+            <details id="cvvPText" class="pt-sec">
+              <summary>Text to write <span id="cvvPTextEdited" class="badge warn" hidden>edited</span></summary>
+              <label class="lbl">Name <input type="text" id="cvvTName" /></label>
+              <label class="lbl">Type line <input type="text" id="cvvTType" /></label>
+              <label class="lbl">Rules text <textarea id="cvvTRules" rows="5"></textarea></label>
+              <label class="lbl">Flavor text <textarea id="cvvTFlavor" rows="2" placeholder="(none)"></textarea></label>
+              <p class="hint small">Type mana and tap symbols as {T}, {2}{G}, {W/U}. Text in (parentheses) is reminder text.</p>
+              <div class="row">
+                <label class="check"><input type="checkbox" id="cvvSReminder" /> Reminder text</label>
+                <label class="check"><input type="checkbox" id="cvvSFlavor" /> Flavor text</label>
+                <button id="cvvTReset" class="btn ghost">Reset text to Scryfall</button>
+              </div>
+            </details>
+            <details id="cvvPStyle" class="pt-sec" open>
+              <summary>Font, size and text box <span id="cvvPStyleTag" class="badge"></span></summary>
+              <div class="grid2">
+                <label class="lbl">Name font <select class="pfont" data-k="titleFont"></select></label>
+                <label class="lbl">Type line font <select class="pfont" data-k="typeFont"></select></label>
+                <label class="lbl">Rules font <select class="pfont" data-k="bodyFont"></select></label>
+                <label class="lbl">Rules size
+                  <select id="cvvSFit"><option value="fit">Shrink to fit</option><option value="fill">Fill the text box</option></select></label>
+                <label class="lbl">Max rules size <span class="val" id="vSText"></span><input type="range" id="cvvSText" min="0" max="64" step="1" /></label>
+                <label class="lbl">Line spacing <span class="val" id="vSLine"></span><input type="range" id="cvvSLine" min="0" max="1.6" step="0.02" /></label>
+                <label class="lbl">Name size <span class="val" id="vSName"></span><input type="range" id="cvvSName" min="0" max="64" step="1" /></label>
+                <label class="lbl">Type size <span class="val" id="vSType"></span><input type="range" id="cvvSType" min="0" max="56" step="1" /></label>
+                <label class="lbl">Align <select id="cvvSAlign"><option value="">Card style</option><option value="left">Left</option><option value="center">Center</option></select></label>
+                <label class="lbl">Text color <span class="row tight"><select id="cvvSColorMode"><option value="">Match card</option><option value="mine">My color</option></select><input type="color" id="cvvSColor" value="#1d1a14" /></span></label>
+                <label class="lbl">Text box background <span class="row tight"><select id="cvvSFill"><option value="keep">Keep original texture</option><option value="auto">Fill with the card’s color</option><option value="color">Fill with my color</option></select><input type="color" id="cvvSFillColor" value="#efe6cf" /></span></label>
+              </div>
+              <div class="row">
+                <button id="cvvSSave" class="btn ghost">Save as my style</button>
+                <button id="cvvSAll" class="btn">Use my style on all cards</button>
+                <button id="cvvSReset" class="btn ghost">Reset this card</button>
+              </div>
+              <p class="hint small">0 = automatic. “My style” is used for every patched card when “Auto-apply my patch style” is on in the Convert tab; changes here only affect this card until you save them.</p>
+            </details>
           </div>
           <div class="cmp-head"><h4>Text comparison</h4>
             <span class="legend"><span class="dx-miss">on Scryfall, not on the card</span> <span class="dx-extra">on the card, not on Scryfall</span> <span class="dx-soft">ignored</span></span></div>

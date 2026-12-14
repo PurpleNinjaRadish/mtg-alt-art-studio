@@ -10,7 +10,7 @@ import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl
 import { renderFace, renderBack, W, H, DEFAULT_FRAME, FRAME_PRESETS } from './render.js';
 import { buildPdf } from './pdf.js';
 import { matchFrame } from './frameMatch.js';
-import { patchText } from './patch.js';
+import { patchText, patchFace, PATCH_BASE } from './patch.js';
 import * as store from './store.js';
 import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName } from './files.js';
 
@@ -53,6 +53,7 @@ const settings = Object.assign({
   duplex: true, backMode: 'all', marks: true, gap: 0, offX: 0, offY: 0, includeSide: false,
   exportMode: '', exportFolder: 'AltArtStudio', cvFormat: 'images', imageType: 'png',
   cvIgnoreFlavor: true, cvIgnoreReminder: true, cvMismatchMode: 'patch',
+  patchStyle: {}, patchAutoApply: true, patchReminder: true, patchFlavor: true,
   aiBudget: 10, imageSize: '1K', thinking: 'minimal', useBatch: true, fixRetries: 2,
 }, LS.get('settings', {}));
 if (!settings.exportMode) settings.exportMode = isNative() ? 'documents' : 'download';
@@ -431,7 +432,8 @@ async function cvOutput(e, { stamp = true, type = 'image/jpeg' } = {}) {
     if (!e.card) throw new Error('Needs a Scryfall match to patch the text');
     const face = e.card.faces[0];
     const src = await urlToCanvas(e.img);
-    const res = await patchText(src, face, frame, { override: e.patchArea ? { box: e.patchArea } : null, name: e.patchName !== false, type: e.patchType !== false });
+    const style = patchStyleOf(e);
+    const res = await patchText(src, face, frame, { override: e.patchArea ? { box: e.patchArea } : null, name: e.patchName !== false, type: e.patchType !== false, style, text: e.patchText });
     e.patchAuto = res.auto || e.patchAuto || null;
     e.patchRegions = res.regions;
     if (!res.ok) {
@@ -440,12 +442,13 @@ async function cvOutput(e, { stamp = true, type = 'image/jpeg' } = {}) {
       const c = await urlToCanvas(e.img); if (stamp) stampProxy(c);
       return c.toDataURL(type, q);
     }
-    const key = `${frameVer}|${JSON.stringify(e.patchArea || null)}|${e.patchName !== false}|${e.patchType !== false}`;
+    const key = `${frameVer}|${JSON.stringify(e.patchArea || null)}|${e.patchName !== false}|${e.patchType !== false}|${JSON.stringify(style)}|${JSON.stringify(e.patchText || null)}`;
     if (e.patchChecked !== key) {
       // check only what was patched: read those areas back and compare with Scryfall
       const rg = res.regions;
       const read = [await readRegion(res.canvas, rg.name), await readRegion(res.canvas, rg.type), await readRegion(res.canvas, rg.box)].join('\n');
-      const want = { ...e.card, faces: [{ ...face, name: rg.name ? face.name : '', type_line: rg.type ? face.type_line : '' }] };
+      const wf = res.face; // what was actually written (edits + reminder/flavor choices)
+      const want = { ...e.card, faces: [{ ...wf, name: rg.name ? wf.name : '', type_line: rg.type ? wf.type_line : '' }] };
       e.patchRead = read;
       e.patchScore = textMatch(want, read);
       e.patchExtras = textExtras(want, read);
@@ -454,9 +457,10 @@ async function cvOutput(e, { stamp = true, type = 'image/jpeg' } = {}) {
     }
     const leftovers = e.patchExtras || [];
     e.patchState = e.patchScore >= 0.9 && leftovers.length <= 2 ? 'ok' : 'check';
+    const like = e.patchText && Object.keys(e.patchText).length ? 'your text' : 'Scryfall';
     e.patchNote = e.patchState === 'ok'
-      ? `${res.report} Patched text reads ${Math.round(e.patchScore * 100)}% like Scryfall.`
-      : `Patched, but please check it: the new text reads ${Math.round(e.patchScore * 100)}% like Scryfall${leftovers.length ? `, and some old words may still show (${leftovers.slice(0, 5).join(', ')})` : ''}. Adjust the text area below if part of the old text was missed.`;
+      ? `${res.report} Patched text reads ${Math.round(e.patchScore * 100)}% like ${like}.`
+      : `Patched, but please check it: the new text reads ${Math.round(e.patchScore * 100)}% like ${like}${leftovers.length ? `, and some old words may still show (${leftovers.slice(0, 5).join(', ')})` : ''}. Adjust the text area below if part of the old text was missed.`;
     if (stamp) stampProxy(res.canvas);
     return res.canvas.toDataURL(type, q);
   }
@@ -765,6 +769,7 @@ function syncPatchControls(e) {
   const set = (id, v) => { $('#cvvP' + id).value = (v * 100).toFixed(1); $('#vP' + id).textContent = `${(v * 100).toFixed(1)}%`; };
   set('l', a.l); set('r', a.r); set('t', a.t); set('b', a.b);
   $('#cvvPName').checked = e.patchName !== false; $('#cvvPType').checked = e.patchType !== false;
+  syncPatchStyle(e);
 }
 let patchTimer;
 function patchAreaChanged() {
@@ -780,6 +785,112 @@ $('#cvvPName').addEventListener('change', ev => { const e = cv[cvvIdx]; e.patchN
 $('#cvvPType').addEventListener('change', ev => { const e = cv[cvvIdx]; e.patchType = ev.target.checked; e.result = null; cvvShow = 'result'; cvSave(); renderCvView(); });
 $('#cvvPShow').addEventListener('change', () => { cvvShow = 'result'; renderCvView(); });
 $('#cvvPAuto').addEventListener('click', () => { const e = cv[cvvIdx]; e.patchArea = null; e.patchAuto = null; e.result = null; cvvShow = 'result'; cvSave(); renderCvView(); });
+
+// ---------- patch text: text edits and style ----------
+function patchBaseStyle() { return { ...PATCH_BASE, reminder: settings.patchReminder, flavor: settings.patchFlavor }; }
+function patchStyleOf(e) {
+  return { ...patchBaseStyle(), ...(settings.patchAutoApply ? settings.patchStyle : {}), ...(e.patchStyle || {}) };
+}
+function invalidatePatches(list = cv) {
+  for (const x of list) if (x.mode === 'patch') { x.result = null; x.patchChecked = null; }
+  cvSave(); renderCvList();
+}
+function fillPatchFonts() {
+  const builtIn = [...new Map([...TITLE_FONTS, ...BODY_FONTS].map(f => [f.family, f])).values()];
+  const opt = f => `<option value="${esc(f)}" style="font-family:'${esc(f)}'">${esc(f)}</option>`;
+  const mine = [...customFonts];
+  document.querySelectorAll('#cvvPStyle .pfont').forEach(sel => {
+    const v = sel.value;
+    sel.innerHTML = '<option value="">Card style (Frame tab)</option>' + `<optgroup label="Built-in">${builtIn.map(f => opt(f.family)).join('')}</optgroup>` +
+      (mine.length ? `<optgroup label="Your fonts">${mine.map(opt).join('')}</optgroup>` : '');
+    sel.value = v;
+  });
+}
+function syncPatchStyle(e) {
+  const st = patchStyleOf(e), face = e.card?.faces?.[0];
+  fillPatchFonts();
+  document.querySelectorAll('#cvvPStyle .pfont').forEach(sel => { sel.value = st[sel.dataset.k] || ''; if (sel.value !== (st[sel.dataset.k] || '')) sel.value = ''; });
+  const rng = (id, v, fmt) => { $('#cvvS' + id).value = v; $('#vS' + id).textContent = fmt(v); };
+  const px = v => (+v ? `${v}px` : 'auto');
+  rng('Text', st.textSize, px); rng('Name', st.nameSize, px); rng('Type', st.typeSize, px);
+  rng('Line', st.lineSpacing, v => (+v ? (+v).toFixed(2) : 'auto'));
+  $('#cvvSText').disabled = st.fit === 'fill';
+  $('#cvvSFit').value = st.fit; $('#cvvSAlign').value = st.align || '';
+  $('#cvvSColorMode').value = st.color ? 'mine' : ''; if (st.color) $('#cvvSColor').value = st.color;
+  $('#cvvSColor').hidden = !st.color;
+  $('#cvvSFill').value = st.fill; $('#cvvSFillColor').value = st.fillColor; $('#cvvSFillColor').hidden = st.fill !== 'color';
+  $('#cvvSReminder').checked = st.reminder !== false; $('#cvvSFlavor').checked = st.flavor !== false;
+  const own = e.patchStyle && Object.keys(e.patchStyle).length;
+  $('#cvvPStyleTag').textContent = own ? 'this card only' : settings.patchAutoApply && Object.keys(settings.patchStyle).length ? 'my style' : 'card style';
+  // text fields: show what will be written (edits or Scryfall)
+  const t = e.patchText || {};
+  const val = (id, k, sf) => { const el = $(id); if (document.activeElement !== el) el.value = t[k] != null ? t[k] : (sf || ''); };
+  val('#cvvTName', 'name', face?.name); val('#cvvTType', 'type', face?.type_line);
+  val('#cvvTRules', 'rules', face?.oracle_text); val('#cvvTFlavor', 'flavor', face?.flavor_text);
+  $('#cvvPTextEdited').hidden = !Object.keys(t).length;
+}
+let styleTimer;
+function rebuildPatch(e, now = false) {
+  e.result = null; clearTimeout(styleTimer);
+  const go = () => { cvvShow = 'result'; cvSave(); renderCvView(); };
+  if (now) go(); else styleTimer = setTimeout(go, 450);
+}
+function setCardStyle(k, v) {
+  const e = cv[cvvIdx]; if (!e) return;
+  e.patchStyle = { ...(e.patchStyle || {}), [k]: v };
+  syncPatchStyle(e); rebuildPatch(e);
+}
+document.querySelectorAll('#cvvPStyle .pfont').forEach(sel => sel.addEventListener('change', () => setCardStyle(sel.dataset.k, sel.value)));
+[['Text', 'textSize'], ['Name', 'nameSize'], ['Type', 'typeSize'], ['Line', 'lineSpacing']].forEach(([id, k]) =>
+  $('#cvvS' + id).addEventListener('input', ev => setCardStyle(k, +ev.target.value)));
+$('#cvvSFit').addEventListener('change', ev => setCardStyle('fit', ev.target.value));
+$('#cvvSAlign').addEventListener('change', ev => setCardStyle('align', ev.target.value));
+$('#cvvSColorMode').addEventListener('change', ev => setCardStyle('color', ev.target.value ? $('#cvvSColor').value : ''));
+$('#cvvSColor').addEventListener('input', ev => setCardStyle('color', ev.target.value));
+$('#cvvSFill').addEventListener('change', ev => setCardStyle('fill', ev.target.value));
+$('#cvvSFillColor').addEventListener('input', ev => setCardStyle('fillColor', ev.target.value));
+$('#cvvSReminder').addEventListener('change', ev => setCardStyle('reminder', ev.target.checked));
+$('#cvvSFlavor').addEventListener('change', ev => setCardStyle('flavor', ev.target.checked));
+$('#cvvSSave').addEventListener('click', () => {
+  const e = cv[cvvIdx]; if (!e) return;
+  const st = patchStyleOf(e); delete st.reminder; delete st.flavor;
+  settings.patchStyle = st; saveSettings();
+  $('#cvvStatus').className = 'status'; $('#cvvStatus').textContent = settings.patchAutoApply
+    ? 'Saved as your style. Cards you haven’t changed by hand will use it.' : 'Saved as your style. Turn on “Auto-apply my patch style” in the Convert tab to use it on every card.';
+  invalidatePatches(cv.filter(x => x !== e)); syncPatchStyle(e);
+});
+$('#cvvSAll').addEventListener('click', () => {
+  const e = cv[cvvIdx]; if (!e) return;
+  const st = patchStyleOf(e); delete st.reminder; delete st.flavor;
+  settings.patchStyle = st; settings.patchAutoApply = true; $('#cvPatchAuto').checked = true; saveSettings();
+  // drop per-card font/size tweaks so every card follows my style (per-card reminder/flavor choices stay)
+  for (const x of cv) if (x.patchStyle) {
+    const keep = {}; for (const k of ['reminder', 'flavor']) if (k in x.patchStyle) keep[k] = x.patchStyle[k];
+    x.patchStyle = Object.keys(keep).length ? keep : null;
+  }
+  const n = cv.filter(x => x.mode === 'patch').length;
+  invalidatePatches(); rebuildPatch(e, true);
+  cvStatus(`Your patch style is now used on all ${n} patched card(s). Press Process to redo them.`);
+});
+$('#cvvSReset').addEventListener('click', () => { const e = cv[cvvIdx]; if (!e) return; e.patchStyle = null; e.patchText = null; syncPatchStyle(e); rebuildPatch(e, true); });
+// text edits
+[['#cvvTName', 'name', 'name'], ['#cvvTType', 'type', 'type_line'], ['#cvvTRules', 'rules', 'oracle_text'], ['#cvvTFlavor', 'flavor', 'flavor_text']].forEach(([id, k, sk]) =>
+  $(id).addEventListener('input', ev => {
+    const e = cv[cvvIdx]; if (!e?.card) return;
+    const sf = e.card.faces[0][sk] || '';
+    const t = { ...(e.patchText || {}) };
+    if (ev.target.value === sf) delete t[k]; else t[k] = ev.target.value;
+    e.patchText = Object.keys(t).length ? t : null;
+    $('#cvvPTextEdited').hidden = !e.patchText; rebuildPatch(e);
+  }));
+$('#cvvTReset').addEventListener('click', () => { const e = cv[cvvIdx]; if (!e) return; e.patchText = null; syncPatchStyle(e); rebuildPatch(e, true); });
+// Convert-tab switches
+$('#cvPatchAuto').checked = settings.patchAutoApply;
+$('#cvPatchReminder').checked = settings.patchReminder;
+$('#cvPatchFlavor').checked = settings.patchFlavor;
+$('#cvPatchAuto').addEventListener('change', ev => { settings.patchAutoApply = ev.target.checked; saveSettings(); invalidatePatches(); });
+$('#cvPatchReminder').addEventListener('change', ev => { settings.patchReminder = ev.target.checked; saveSettings(); invalidatePatches(); });
+$('#cvPatchFlavor').addEventListener('change', ev => { settings.patchFlavor = ev.target.checked; saveSettings(); invalidatePatches(); });
 
 function openCvView(i) { $('#cvvGemSteps').hidden = !cv[i]?.geminiPending; cvvIdx = i; cvvShow = cv[i]?.result ? 'result' : 'original'; cvvCmp = 'orig'; $('#cvvStatus').textContent = ''; openModal(cvvDlg); renderCvView(); }
 onTap($('#cvvClose'), () => closeModal(cvvDlg));

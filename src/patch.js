@@ -187,10 +187,40 @@ function erasePatch(ctx, r, color, inset, exclude, { leftTextOnly = false } = {}
   ctx.putImageData(img, x0, y0);
 }
 
-// Returns { ok, canvas, report }. `frame` supplies fonts and text options.
-export async function patchText(source, face, frame = {}, { override = null, name: doName = true, type: doType = true } = {}) {
+// Style for patched text. Empty values mean "use the card style from the Frame tab".
+export const PATCH_BASE = {
+  titleFont: '', typeFont: '', bodyFont: '',
+  nameSize: 0, typeSize: 0, textSize: 0,   // 0 = automatic
+  fit: 'fit',                              // fit = shrink if needed · fill = as big as fits the box
+  color: '', align: '', lineSpacing: 0,
+  fill: 'keep', fillColor: '#efe6cf',      // keep = keep the box texture · auto = solid detected colour · color = my colour
+  reminder: null, flavor: null,            // null = Frame tab setting
+};
+
+// The face as it will be written: Scryfall text, with the user's edits and show/hide options.
+export function patchFace(face, text = {}, style = {}, frame = {}) {
+  const pick = (k, v) => (text && text[k] != null ? text[k] : v);
+  const f = { ...face, name: pick('name', face.name), type_line: pick('type', face.type_line),
+    oracle_text: pick('rules', face.oracle_text || ''), flavor_text: pick('flavor', face.flavor_text || '') };
+  const showRem = style.reminder ?? frame.showReminder ?? true, showFl = style.flavor ?? frame.showFlavor ?? true;
+  if (!showRem) f.oracle_text = String(f.oracle_text).replace(/\s*\([^()]*\)/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  if (!showFl) f.flavor_text = '';
+  return f;
+}
+
+// Returns { ok, canvas, report }. `frame` supplies fonts and text options; `style` overrides them.
+export async function patchText(source, face0, frame = {}, { override = null, name: doName = true, type: doType = true, style = {}, text = null } = {}) {
+  const st = { ...PATCH_BASE, ...style };
   const f = { ...DEFAULT_FRAME, ...frame };
-  await loadFonts(f.titleFont, f.bodyFont, f.typeFont);
+  if (st.titleFont) f.titleFont = st.titleFont;
+  if (st.bodyFont) f.bodyFont = st.bodyFont;
+  if (st.typeFont) f.typeFont = st.typeFont;
+  if (st.align) f.align = st.align;
+  if (st.lineSpacing) f.lineSpacing = st.lineSpacing;
+  f.showReminder = true; f.showFlavor = true;             // patchFace already removed what's hidden
+  const face = patchFace(face0, text, st, frame);
+  if (st.fit === 'fill') f.textSize = 72; else if (st.textSize) f.textSize = st.textSize;
+  await loadFonts(f.titleFont, f.bodyFont, f.typeFont === 'same' ? f.titleFont : f.typeFont);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(source, 0, 0, W, H);
@@ -198,11 +228,11 @@ export async function patchText(source, face, frame = {}, { override = null, nam
   const done = [];
 
   const tw = titleWeight(f.titleFont);
-  const titleRGB = hexToRgb(m.values.titleColor), textHex = m.values.textColor;
+  const titleRGB = hexToRgb(m.values.titleColor), textHex = st.color || m.values.textColor;
 
   if (m.name && doName) {
     erasePatch(ctx, m.name, hexToRgb(m.values.barColor), 4, null, { leftTextOnly: true });
-    const size = fitLine(ctx, face.name, m.name.w - 30, Math.min(f.titleSize, Math.round(m.name.h * 0.58)), f.titleFont, tw);
+    const size = fitLine(ctx, face.name, m.name.w - 30, st.nameSize || Math.min(f.titleSize, Math.round(m.name.h * 0.58)), f.titleFont, tw);
     ctx.fillStyle = `rgb(${titleRGB.join(',')})`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.font = `${tw} ${size}px "${f.titleFont}"`;
     ctx.fillText(face.name, m.name.x + 14, m.name.y + m.name.h / 2 + 2);
@@ -211,7 +241,7 @@ export async function patchText(source, face, frame = {}, { override = null, nam
   if (m.type && doType) {
     erasePatch(ctx, m.type, m.type.color, 4, null, { leftTextOnly: true });
     const yFont = f.typeFont === 'same' ? f.titleFont : f.typeFont, yw = titleWeight(yFont);
-    const size = fitLine(ctx, face.type_line, m.type.w - 30, Math.min(f.typeSize, Math.round(m.type.h * 0.56)), yFont, yw);
+    const size = fitLine(ctx, face.type_line, m.type.w - 30, st.typeSize || Math.min(f.typeSize, Math.round(m.type.h * 0.56)), yFont, yw);
     const ink = dist(m.type.color, titleRGB) > 90 ? titleRGB : (m.type.color[0] + m.type.color[1] + m.type.color[2] > 380 ? [20, 18, 16] : [246, 242, 232]);
     ctx.fillStyle = `rgb(${ink.join(',')})`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.font = `${yw} ${size}px "${yFont}"`;
@@ -219,16 +249,23 @@ export async function patchText(source, face, frame = {}, { override = null, nam
     done.push('type line');
   }
   if (m.box) {
-    erasePatch(ctx, m.box, hexToRgb(m.values.boxColor), 5, m.pt);
+    if (st.fill === 'keep') erasePatch(ctx, m.box, hexToRgb(m.values.boxColor), 5, m.pt);
+    else {
+      // solid fill of the whole text box, keeping the P/T box as it was
+      const keep = m.pt ? ctx.getImageData(Math.round(m.pt.x), Math.round(m.pt.y), Math.round(m.pt.w), Math.round(m.pt.h)) : null;
+      ctx.save(); rr(ctx, m.box.x + 3, m.box.y + 3, m.box.w - 6, m.box.h - 6, 6);
+      ctx.fillStyle = st.fill === 'color' ? st.fillColor : m.values.boxColor; ctx.fill(); ctx.restore();
+      if (keep) ctx.putImageData(keep, Math.round(m.pt.x), Math.round(m.pt.y));
+    }
     const pad = 18;
     const usableH = (m.pt ? Math.max(m.box.h * 0.55, m.pt.y - m.box.y + 6) : m.box.h) - pad * 2;
     const fit = fitRules(ctx, face, { ...f, textColor: textHex }, m.box.w - pad * 2, usableH, 0);
-    const top = m.box.y + pad + Math.max(0, (usableH - fit.h) / 2) * 0.4;
+    const top = m.box.y + pad + Math.max(0, (usableH - fit.h) / 2) * (st.fit === 'fill' ? 1 : 0.4);
     drawRules(ctx, fit, m.box.x + pad, top, m.box.w - pad * 2, textHex, m.values.accent, f);
     done.push('rules text');
   }
   const ok = done.includes('rules text');
   const regions = { name: doName ? m.name : null, type: doType ? m.type : null, box: m.box, pt: m.pt };
-  return { ok, canvas: c, regions, auto: m.box && !m.box.manual ? { l: m.box.x / W, t: m.box.y / H, r: (m.box.x + m.box.w) / W, b: (m.box.y + m.box.h) / H } : null,
+  return { ok, canvas: c, regions, face, auto: m.box && !m.box.manual ? { l: m.box.x / W, t: m.box.y / H, r: (m.box.x + m.box.w) / W, b: (m.box.y + m.box.h) / H } : null,
     report: ok ? `Replaced the ${done.join(', ')}; frame, art, symbols and P/T kept.` : 'Couldn’t find this card’s text box. Set the text area by hand below.' };
 }

@@ -193,3 +193,9 @@ dialog { position: fixed; }
 .spend-meter { height: 8px; border-radius: 99px; background: var(--bg); overflow: hidden; margin-top: 6px; }
 .spend-meter span { display: block; height: 100%; background: linear-gradient(90deg, #6fcf8e, #f2b84b); }
 .patch-sliders .lbl { margin: 4px 0; }
+
+.pt-sec { margin-top: 12px; border-top: 1px solid rgba(127,127,127,.25); padding-top: 8px; }
+.pt-sec summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.pt-sec textarea { width: 100%; font-size: 14px; }
+.pt-sec input[type=text] { width: 100%; }
+.pt-sec input[type=color] { width: 44px; height: 34px; padding: 0; border: none; background: none; }
