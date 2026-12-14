@@ -391,6 +391,16 @@ export function textCompare(card, ocrText) {
   }
   return { score: hit / want.length, missing };
 }
+// Words read on the card that Scryfall's text doesn't have (leftovers, typos).
+const FRAME_WORDS = new Set(['playtest', 'proxy', 'not', 'for', 'sale', 'art', 'text', 'scryfall', 'nano', 'banana', 'front', 'back']);
+export function textExtras(card, ocrText) {
+  const face = card.faces[0];
+  const rules = compareOpts.ignoreReminder ? stripReminder(face.oracle_text) : face.oracle_text;
+  const flav = face.flavor_text || '';
+  const known = new Set(words(`${face.name} ${face.type_line} ${rules} ${flav} ${face.power ?? ''} ${face.toughness ?? ''} ${face.loyalty ?? ''}`));
+  const read = words(compareOpts.ignoreReminder ? stripReminder(ocrText) : ocrText).filter(w2 => /[a-z]/.test(w2) && w2.length >= 4 && !FRAME_WORDS.has(w2));
+  return read.filter(w2 => !known.has(w2) && ![...known].some(k => k.length > 4 && editDistance1(k, w2)));
+}
 function editDistance1(a, b) {
   if (a === b) return true;
   let i = 0, j = 0, edits = 0;

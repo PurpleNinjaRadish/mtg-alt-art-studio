@@ -66,7 +66,7 @@
         <button id="cvAdd" class="btn">Add to deck</button>
         <button id="cvStop" class="btn ghost" hidden>Stop</button>
         <label class="lbl inline">Set all to
-          <select id="cvModeAll"><option value="">—</option><option value="auto">Best choice per card</option><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI-fixed image (API or Gemini app)</option></select></label>
+          <select id="cvModeAll"><option value="">—</option><option value="auto">Best choice per card</option><option value="patch">Patch text (keep original frame)</option><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI-fixed image (API or Gemini app)</option></select></label>
         <button id="cvClear" class="btn ghost danger">Clear</button>
       </div>
       <div class="row cv-opts">
@@ -74,6 +74,12 @@
         <label class="check"><input type="checkbox" id="cvIgnoreFlavor" /> Ignore flavor text</label>
         <label class="check"><input type="checkbox" id="cvIgnoreReminder" /> Ignore reminder text (in parentheses)</label>
       </div>
+      <div class="row cv-opts">
+        <label class="check" title="Gemini Batch API: half price, results usually within minutes (up to 24 h)"><input type="checkbox" class="useBatch" /> AI fixes at half price (batch)</label>
+        <label class="lbl inline">Text that doesn't match →
+          <select id="cvMismatchMode"><option value="patch">Patch text (keep frame)</option><option value="rebuild">Rebuild with Scryfall text</option><option value="aifix">AI fix (uses credits)</option></select></label>
+      </div>
+      <div class="batch-bar" hidden></div>
       <p id="cvWhere" class="hint small"></p>
       <div id="cvStatus" class="status"></div>
       <datalist id="cvNames"></datalist>
@@ -98,6 +104,7 @@
             </label>
             <div id="pv-gemini" class="pv">
               <label class="lbl">Model <select id="model"></select></label>
+              <p id="modelPrice" class="hint small"></p>
               <p class="hint small">Uses the Docker server, or your Gemini key in ⚙ Settings.</p>
             </div>
             <div id="pv-openrouter" class="pv" hidden>
@@ -136,8 +143,10 @@
           <button id="genMissing" class="btn primary">Generate missing art</button>
           <button id="genStop" class="btn ghost" hidden>Stop</button>
           <label class="check">Parallel <select id="concurrency"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+          <label class="check" title="Gemini Batch API: half price, results usually within minutes (up to 24 h)"><input type="checkbox" class="useBatch" /> Half price (batch)</label>
         </div>
       </div>
+      <div class="batch-bar" hidden></div>
       <div id="artStatus" class="status"></div>
       <div id="grid" class="grid"></div>
     </section>
@@ -333,6 +342,26 @@
         <input type="password" id="openrouterKey" autocomplete="off" placeholder="sk-or-…" />
       </label>
       <div class="card-box export-box">
+        <h3>AI spending</h3>
+        <div id="spendBox" class="where"></div>
+        <div class="grid2">
+          <label class="lbl">Monthly budget (USD)
+            <input type="number" id="aiBudget" min="0" step="1" /></label>
+          <label class="lbl">Image size from the AI
+            <select id="imageSize"><option value="1K">1K — cheapest (the app upscales for print)</option><option value="2K">2K — about 1.5× the price</option><option value="4K">4K — about 3.4× the price</option></select></label>
+          <label class="lbl">AI thinking
+            <select id="thinking"><option value="minimal">Minimal — cheapest</option><option value="default">Model default (costs more)</option></select></label>
+          <label class="lbl">AI fix retries
+            <select id="fixRetries"><option value="0">No retries</option><option value="1">1 retry</option><option value="2">2 retries</option></select></label>
+        </div>
+        <label class="check"><input type="checkbox" class="useBatch" /> Use half-price batch for art and AI fixes when possible</label>
+        <p class="hint small">Spending shown here is the app's own estimate from what Google reports for each image. Google's billing page is the final word. Your Pro plan's monthly credits pay for this once they're linked.</p>
+        <div class="row"><button id="resetSpend" class="btn ghost">Reset this month's count</button></div>
+        <h4>Batch jobs</h4>
+        <div id="batchList" class="recent"></div>
+      </div>
+
+      <div class="card-box export-box">
         <h3>Export &amp; files</h3>
         <div id="exportWhere" class="where"></div>
         <div class="grid2">
@@ -413,7 +442,7 @@
           <div id="cvvBadges" class="badges"></div>
           <div class="grid2">
             <label class="lbl">Output
-              <select id="cvvMode"><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI-fixed image (API or Gemini app)</option></select></label>
+              <select id="cvvMode"><option value="patch">Patch text (keep original frame)</option><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI-fixed image (API or Gemini app)</option></select></label>
             <label class="lbl" id="cvvCropWrap">Art area
               <select id="cvvCrop"></select></label>
           </div>

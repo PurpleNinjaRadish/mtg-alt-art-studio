@@ -8,6 +8,24 @@ export const MODELS = [
   { id: 'gemini-3-pro-image', label: 'Nano Banana Pro (best quality)' },
 ];
 const GOOGLE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+import { costFromUsage, record } from './cost.js';
+
+// Cost settings (set from the app): 1K images are plenty — the app upscales for print —
+// and minimal thinking avoids paying for long hidden reasoning on every image.
+export const geminiOptions = { imageSize: '1K', thinking: 'minimal' };
+
+export function generationConfigs() {
+  const think = geminiOptions.thinking === 'minimal' ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {};
+  const img = { aspectRatio: '3:4', ...(geminiOptions.imageSize ? { imageSize: geminiOptions.imageSize } : {}) };
+  return [
+    { responseModalities: ['TEXT', 'IMAGE'], imageConfig: img, ...think },
+    { responseModalities: ['TEXT', 'IMAGE'], imageConfig: img },
+    { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: '3:4' } },
+    { responseModalities: ['TEXT', 'IMAGE'], responseFormat: { image: { aspectRatio: '3:4' } } },
+    { responseModalities: ['TEXT', 'IMAGE'] },
+  ];
+}
+export const configRejected = (status, msg) => status === 400 && /imageConfig|imageSize|image_size|responseFormat|thinking|Unknown name|Invalid JSON payload|not supported/i.test(msg);
 
 export async function detectServer(base = '') {
   try {
@@ -18,6 +36,7 @@ export async function detectServer(base = '') {
   } catch { return null; }
 }
 
+export { extractImage };
 export function buildPrompt(face, card, stylePrompt, extra, hasRef) {
   const lines = [
     'Create a single vertical fantasy illustration for a trading-card game card, portrait orientation, 3:4.',
@@ -51,29 +70,28 @@ async function post(url, headers, body) {
 }
 
 // refImage: data URL or null
-export async function generateArt({ prompt, refImage, model, apiKey, serverBase, useServer, token }) {
+export async function generateArt({ prompt, refImage, refImages, model, apiKey, serverBase, useServer, token, what = '' }) {
   const parts = [];
-  if (refImage) {
-    const [, mime, data] = refImage.match(/^data:([^;]+);base64,(.*)$/) || [];
+  for (const ref of refImages || (refImage ? [refImage] : [])) {
+    const [, mime, data] = ref.match(/^data:([^;]+);base64,(.*)$/) || [];
     if (data) parts.push({ inline_data: { mime_type: mime, data } });
   }
   parts.push({ text: prompt });
-  const variants = [
-    { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: '3:4' } },
-    { responseModalities: ['TEXT', 'IMAGE'], responseFormat: { image: { aspectRatio: '3:4' } } },
-    { responseModalities: ['TEXT', 'IMAGE'] },
-  ];
   let lastErr;
-  for (const generationConfig of variants) {
+  for (const generationConfig of generationConfigs()) {
     const body = { contents: [{ role: 'user', parts }], generationConfig };
     const r = useServer
       ? await post(`${(serverBase || '').replace(/\/$/, '')}/api/gemini/${encodeURIComponent(model)}`, token ? { 'X-Studio-Token': token } : {}, body)
       : await post(`${GOOGLE}${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': apiKey }, body);
-    if (r.ok) return extractImage(r.json);
+    if (r.ok) {
+      const img = extractImage(r.json);
+      record(model, costFromUsage(model, r.json.usageMetadata, { size: generationConfig.imageConfig?.imageSize || '1K' }), { what });
+      return img;
+    }
     const msg = r.json?.error?.message || `HTTP ${r.status}`;
     lastErr = new Error(msg);
-    // Only fall through to the next config shape when the API rejected the field names.
-    if (!(r.status === 400 && /imageConfig|responseFormat|Unknown name|Invalid JSON payload/i.test(msg))) break;
+    // Only fall through to the next config shape when the API rejected a field (no charge for those).
+    if (!configRejected(r.status, msg)) break;
   }
   throw lastErr;
 }

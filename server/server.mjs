@@ -14,7 +14,7 @@ const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || '';
 const TOKEN = process.env.STUDIO_TOKEN || '';            // optional access code
 const MAX_BODY = 25 * 1024 * 1024;
 const RATE = +process.env.RATE_PER_MIN || 30;            // image requests per minute per IP
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const MODEL_OK = /^gemini-[a-z0-9.\-]*(image|nano-banana)[a-z0-9.\-]*$/;
 
 const MIME = {
@@ -54,13 +54,13 @@ function gate(req, res) {
 }
 
 // Pass a request through to OpenAI / OpenRouter with the server's key.
-async function forward(req, res, url, key, name) {
+async function forward(req, res, url, key, name, { googleKey = false } = {}) {
   if (!key) return json(res, 503, { error: { message: `${name} key is not set on the server.` } });
   if (!gate(req, res)) return;
   let body;
   try { body = req.method === 'POST' ? await readBody(req) : undefined; }
   catch (e) { return json(res, e.code || 400, { error: { message: e.message } }); }
-  const headers = { Authorization: `Bearer ${key}` };
+  const headers = googleKey ? { 'x-goog-api-key': key } : { Authorization: `Bearer ${key}` };
   if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
   if (name === 'OpenRouter') { headers['X-Title'] = 'MTG Alt-Art Deck Studio'; }
   try {
@@ -113,6 +113,13 @@ const server = http.createServer(async (req, res) => {
     cors(res);
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, tokenRequired: !!TOKEN });
+    // Batch API passthrough (create / check / cancel batch jobs) with the server's Gemini key
+    const gb = pathname.match(/^\/api\/gemini-v1beta\/((?:models\/[^/]+:batchGenerateContent)|(?:batches\/[A-Za-z0-9_-]+(?::cancel)?))$/);
+    if (gb && (req.method === 'POST' || req.method === 'GET')) {
+      const model = gb[1].startsWith('models/') ? decodeURIComponent(gb[1].slice(7).split(':')[0]) : null;
+      if (model && !MODEL_OK.test(model)) return json(res, 400, { error: { message: `Model not allowed: ${model}` } });
+      return forward(req, res, `https://generativelanguage.googleapis.com/v1beta/${gb[1]}`, KEY, 'Gemini', { googleKey: true });
+    }
     const oa = pathname.match(/^\/api\/openai\/(images\/(?:generations|edits))$/);
     if (oa && req.method === 'POST') return forward(req, res, `https://api.openai.com/v1/${oa[1]}`, OPENAI_KEY, 'OpenAI');
     const or = pathname.match(/^\/api\/openrouter\/(images|images\/models|models|chat\/completions)$/);

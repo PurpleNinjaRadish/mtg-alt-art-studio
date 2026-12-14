@@ -53,7 +53,7 @@ export function loadImage(src) {
   return p;
 }
 
-function rr(ctx, x, y, w, h, r) {
+export function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -340,7 +340,7 @@ function drawLayout(ctx, layout, x, y, size, ink, ls, align, maxW, ps = 0.32) {
   return cy;
 }
 
-function fitLine(ctx, text, maxW, start, family, weight, min = 16) {
+export function fitLine(ctx, text, maxW, start, family, weight, min = 16) {
   let s = start;
   for (; s > min; s--) { ctx.font = `${weight} ${s}px "${family}"`; if (ctx.measureText(text).width <= maxW) break; }
   ctx.font = `${weight} ${s}px "${family}"`;
@@ -348,7 +348,7 @@ function fitLine(ctx, text, maxW, start, family, weight, min = 16) {
 }
 
 // Fit rules + flavor text into a box. Returns { size, layout, flayout, h }.
-function fitRules(ctx, face, f, textW, maxH, reserve) {
+export function fitRules(ctx, face, f, textW, maxH, reserve) {
   const bw = bodyWeight(f.bodyFont);
   const rules = f.showReminder ? (face.oracle_text || '') : String(face.oracle_text || '').replace(/\s*\([^)]*\)/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
   const tokens = tokenize(rules, f.reminderItalic);
@@ -369,7 +369,7 @@ function fitRules(ctx, face, f, textW, maxH, reserve) {
   return { size, layout, flayout, h };
 }
 
-function drawRules(ctx, fit, x, y, w, ink, accent, f) {
+export function drawRules(ctx, fit, x, y, w, ink, accent, f) {
   let cy = drawLayout(ctx, fit.layout, x, y, fit.size, ink, f.lineSpacing, f.align, w, f.paraSpacing);
   if (fit.flayout) {
     cy += fit.size * 0.25;

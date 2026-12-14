@@ -2,12 +2,15 @@ import { TITLE_FONTS, BODY_FONTS, loadFonts, registerCustomFont, customFonts } f
 import './style.css';
 import { parseDecklist, countCards, csvToDecklist, looksLikeCsv } from './deck.js';
 import { lookupDeck, fuzzyCard, exactCard, autocomplete } from './scryfall.js';
-import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, identify, textMatch, textCompare, fixPrompt, terminateOcr, compareOpts, stripReminder } from './convert.js';
-import { MODELS, buildPrompt, detectServer } from './gemini.js';
+import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, identify, textMatch, textCompare, textExtras, fixPrompt, terminateOcr, compareOpts, stripReminder } from './convert.js';
+import { MODELS, buildPrompt, detectServer, geminiOptions } from './gemini.js';
+import { estimate, spent, resetMonth, money, canBatch, priceFor } from './cost.js';
+import { submitBatch, checkJob, pendingJobs, jobs as batchJobs, cancelJob, clearFinished } from './batch.js';
 import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl, listOpenRouterModels, startOpenRouterLogin, finishOpenRouterLogin } from './providers.js';
 import { renderFace, renderBack, W, H, DEFAULT_FRAME, FRAME_PRESETS } from './render.js';
 import { buildPdf } from './pdf.js';
 import { matchFrame } from './frameMatch.js';
+import { patchText } from './patch.js';
 import * as store from './store.js';
 import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName } from './files.js';
 
@@ -49,12 +52,14 @@ const settings = Object.assign({
   apiKey: '', serverBase: '', token: '', provider: 'gemini', openaiKey: '', openrouterKey: '', oaModel: 'gpt-image-2', orModel: '', model: MODELS[0].id, stylePrompt: '', concurrency: 2,
   duplex: true, backMode: 'all', marks: true, gap: 0, offX: 0, offY: 0, includeSide: false,
   exportMode: '', exportFolder: 'AltArtStudio', cvFormat: 'images', imageType: 'png',
-  cvIgnoreFlavor: true, cvIgnoreReminder: true,
+  cvIgnoreFlavor: true, cvIgnoreReminder: true, cvMismatchMode: 'patch',
+  aiBudget: 10, imageSize: '1K', thinking: 'minimal', useBatch: true, fixRetries: 2,
 }, LS.get('settings', {}));
 if (!settings.exportMode) settings.exportMode = isNative() ? 'documents' : 'download';
 configureExport(settings);
 compareOpts.ignoreFlavor = settings.cvIgnoreFlavor; compareOpts.ignoreReminder = settings.cvIgnoreReminder;
-const saveSettings = () => { LS.set('settings', settings); configureExport(settings); };
+geminiOptions.imageSize = settings.imageSize; geminiOptions.thinking = settings.thinking;
+const saveSettings = () => { LS.set('settings', settings); configureExport(settings); geminiOptions.imageSize = settings.imageSize; geminiOptions.thinking = settings.thinking; };
 
 let frame = { ...DEFAULT_FRAME, ...LS.get('frame-v1', {}) };
 let frameVer = 0;
@@ -228,7 +233,7 @@ let cvStop = false;
 let cvBusy = false;
 let cvBusyProcess = false;
 const cvSave = () => store.set('cv-session', cv.map(({ canvas: _c, ...e }) => e)).catch(() => {});
-const MODE_LABEL = { rebuild: 'Rebuild with Scryfall text', original: 'Keep original (upscaled)', aifix: 'AI-fixed image (API or Gemini app)' };
+const MODE_LABEL = { patch: 'Patch text (keep original frame)', rebuild: 'Rebuild with Scryfall text', original: 'Keep original (upscaled)', aifix: 'AI-fixed image (API or Gemini app)' };
 function urlToCanvas(url) {
   return new Promise((res, rej) => {
     const im = new Image();
@@ -238,7 +243,7 @@ function urlToCanvas(url) {
   });
 }
 const cvStatus = (m, err) => { const st = $('#cvStatus'); st.textContent = m; st.className = 'status' + (err ? ' err' : ''); };
-const bestMode = e => !e.card ? 'original' : (e.score ?? 0) >= 0.95 ? 'original' : 'rebuild';
+const bestMode = e => !e.card ? 'original' : (e.score ?? 0) >= 0.95 ? 'original' : (settings.cvMismatchMode || 'patch');
 function autoMode(e) { if (e.modeUser) return; const m = bestMode(e); if (m !== e.mode) { e.mode = m; e.result = null; } }
 function scoreCv(e) {
   if (!e.card || !e.ocr) { e.score = null; e.missing = []; return; }
@@ -310,7 +315,7 @@ function cvTile(e) {
     <img src="${e.result || e.img}" alt="${esc(e.name || 'card')}" data-act="open" title="Open: compare text and preview" />
     <div class="side">
       <input value="${esc(e.card ? e.card.name : e.name)}" list="cvNames" data-act="name" placeholder="Card name" aria-label="Card name" />
-      <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${e.result ? '<span class="badge ok">Processed</span>' : ''}${e.geminiPending ? '<span class="badge gem">Waiting for Gemini</span>' : ''}${e.fixedBy === 'gemini-app' ? '<span class="badge gem">Fixed in Gemini</span>' : ''}${st}</div>${missLine}
+      <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${e.result ? '<span class="badge ok">Processed</span>' : ''}${e.result && e.mode === 'patch' ? (e.patchFellBack ? '<span class="badge warn" title="Patching wasn’t clean, so it was rebuilt">Rebuilt instead</span>' : `<span class="badge ok">Patched ${Math.round((e.patchScore || 0) * 100)}%</span>`) : ''}${e.geminiPending ? '<span class="badge gem">Waiting for Gemini</span>' : ''}${e.batchPending ? '<span class="badge gem">In half-price batch</span>' : ''}${e.fixNote ? `<span class="badge ${e.fixScore >= 0.95 ? 'ok' : 'warn'}" title="${esc(e.fixNote)}">${e.fixScore >= 0.95 ? 'AI fix ✓' : 'AI fix → Patch'}</span>` : ''}${e.fixedBy === 'gemini-app' ? '<span class="badge gem">Fixed in Gemini</span>' : ''}${st}</div>${missLine}
       <select data-act="mode">${Object.entries(MODE_LABEL).map(([k, v]) => `<option value="${k}" ${e.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <select data-act="crop" ${e.mode === 'rebuild' ? '' : 'hidden'}>${Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}" ${e.crop === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
       <div class="mini"><button class="btn ghost" data-act="open">Compare</button><button class="btn ghost" data-act="read">Re-read</button><button class="btn ghost" data-act="gemini" title="Fix the text in the Gemini app">Gemini</button><button class="btn ghost" data-act="match" title="Make a Frame preset from this card's border and colors">Match frame</button></div>
@@ -352,7 +357,7 @@ async function cvReadAll() {
   await cvSave();
   $('#cvStop').hidden = !cvBusyProcess;
   const matched = cv.filter(e => e.card).length, differs = cv.filter(e => e.card && e.score < 0.95).length;
-  cvStatus(`${matched} of ${cv.length} matched on Scryfall. ${differs ? `${differs} don't fully match Scryfall's text and are set to Rebuild (exact text).` : 'All text matches.'} ${cv.length - matched ? `${cv.length - matched} need a name typed in.` : ''}`);
+  cvStatus(`${matched} of ${cv.length} matched on Scryfall. ${differs ? `${differs} don't fully match Scryfall's text and are set to ${MODE_LABEL[settings.cvMismatchMode || 'patch']}.` : 'All text matches.'} ${cv.length - matched ? `${cv.length - matched} need a name typed in.` : ''}`);
   terminateOcr();
 }
 $('#cvStop').addEventListener('click', () => { cvStop = true; });
@@ -390,7 +395,7 @@ async function cvSetName(e, name) {
   scoreCv(e); e.status = 'done'; e.result = null;
   if (e.card) { e.name = e.card.name; autoMode(e); }
 }
-function cvSetMode(e, mode) { e.mode = mode; e.modeUser = true; e.result = null; }
+function cvSetMode(e, mode) { e.mode = mode; e.modeUser = true; e.result = null; e.patchChecked = null; }
 function cvSetCrop(e, crop) { e.crop = crop; e.result = null; }
 $('#cvList').addEventListener('change', async ev => {
   const el = ev.target, item = el.closest('.cv-item'); if (!item) return;
@@ -422,6 +427,32 @@ $('#cvList').addEventListener('click', async ev => {
 // The finished card image for one converted entry (W×H data URL).
 async function cvOutput(e, { stamp = true, type = 'image/jpeg' } = {}) {
   const q = type === 'image/png' ? undefined : 0.93;
+  if (e.mode === 'patch') {
+    if (!e.card) throw new Error('Needs a Scryfall match to patch the text');
+    const res = await patchText(await urlToCanvas(e.img), e.card.faces[0], frame);
+    e.patchNote = res.report;
+    if (res.ok && e.patchChecked !== frameVer) {
+      // check our own work: re-read the patched card and compare with Scryfall
+      const ocr = await readCard(res.canvas);
+      e.patchScore = textMatch(e.card, `${ocr.top}\n${ocr.text}`);
+      e.patchExtras = textExtras(e.card, `${ocr.top}\n${ocr.text}`);
+      e.patchChecked = frameVer;
+      terminateOcr();
+    }
+    const leftovers = (e.patchExtras || []).length;
+    if (!res.ok || (e.patchScore != null && e.patchScore < 0.9) || leftovers > 2) {
+      const why = !res.ok ? res.report
+        : leftovers > 2 ? `Old text was still visible after patching (${e.patchExtras.slice(0, 4).join(', ')}…), common with see-through text boxes, so this card was rebuilt instead.`
+        : `Patching left text that reads only ${Math.round(e.patchScore * 100)}% like Scryfall, so this card was rebuilt instead.`;
+      const out = await cvOutput({ ...e, mode: 'rebuild' }, { stamp, type });
+      e.patchNote = why; e.patchFellBack = true;
+      return out;
+    }
+    e.patchFellBack = false;
+    e.patchNote = `${res.report} Patched text reads ${Math.round(e.patchScore * 100)}% like Scryfall.`;
+    if (stamp) stampProxy(res.canvas);
+    return res.canvas.toDataURL(type, q);
+  }
   if (e.mode === 'rebuild') {
     if (!e.card) throw new Error('Needs a Scryfall match to rebuild');
     const src = await urlToCanvas(e.img);
@@ -444,23 +475,54 @@ async function cvOutput(e, { stamp = true, type = 'image/jpeg' } = {}) {
   if (stamp) stampProxy(c);
   return c.toDataURL(type, q);
 }
+function fixPromptFor(e) {
+  let p = fixPrompt(e.card.faces[0], { reminder: frame.showReminder !== false, flavor: frame.showFlavor !== false });
+  if (e.fixMissing?.length) p += `\nThe previous attempt got these words wrong or left them out: ${e.fixMissing.slice(0, 20).join(', ')}. Every word must match the text above exactly.`;
+  return p;
+}
+// After a fixed image arrives: score it, then retry with feedback or fall back to Patch text (free).
+async function judgeFix(e) {
+  const r = textCompare(e.card, e.fixOcr || '');
+  e.fixScore = r.score; e.fixMissing = r.missing;
+  if (e.fixScore >= 0.95) { e.fixNote = `AI fix matched Scryfall ${Math.round(e.fixScore * 100)}%${e.fixAttempts > 1 ? ` on try ${e.fixAttempts}` : ''}.`; return 'ok'; }
+  if ((e.fixAttempts || 1) <= (settings.fixRetries ?? 2)) return 'retry';
+  e.mode = 'patch'; e.result = null; e.patchChecked = null;
+  e.fixNote = `AI fix reached only ${Math.round(e.fixScore * 100)}% after ${e.fixAttempts} tries, so this card was switched to Patch text (free, exact text).`;
+  return 'fallback';
+}
 async function cvAiFix(e) {
   const c = await refreshConn();
   if (!c.ok) throw new Error(`Connect an image AI first (${c.label})`);
   e.status = 'fixing'; updateCvTile(e);
   try {
-    const raw = await generateImage({ prompt: fixPrompt(e.card.faces[0], { reminder: frame.showReminder !== false, flavor: frame.showFlavor !== false }), refImage: e.img }, aiCtx(c));
-    const up = await upscaleCard(await urlToCanvas(await toDataUrl(raw)));
-    e.fixed = up.toDataURL('image/jpeg', 0.93);
-    const ocr = await readCard(up);
-    e.fixOcr = ocr.text;
-    e.fixScore = textMatch(e.card, `${ocr.top}\n${ocr.text}`);
+    e.fixAttempts = 0; e.fixMissing = null;
+    for (;;) {
+      e.fixAttempts++;
+      const raw = await generateImage({ prompt: fixPromptFor(e), refImage: e.img }, aiCtx(c));
+      const up = await upscaleCard(await urlToCanvas(await toDataUrl(raw)));
+      e.fixed = up.toDataURL('image/jpeg', 0.93); e.fixedBy = 'api';
+      const ocr = await readCard(up);
+      e.fixOcr = `${ocr.top}\n${ocr.text}`;
+      const verdict = await judgeFix(e);
+      if (verdict !== 'retry') break;
+      if (!(await spendGuard(1, 1, false, true))) break;
+    }
   } finally { e.status = 'done'; }
 }
+function useBatchNow() {
+  return settings.useBatch && settings.provider === 'gemini' && canBatch(settings.model);
+}
 async function cvRunFixes(list) {
-  const need = list.filter(e => e.mode === 'aifix' && e.card && !e.fixed);
+  const need = list.filter(e => e.mode === 'aifix' && e.card && !e.fixed && !e.batchPending);
   if (!need.length) return true;
-  if (!confirm(`${need.length} card(s) are set to “AI fix text”. This sends each to your image AI (one image credit each). Continue?`)) return false;
+  const batch = useBatchNow();
+  if (!(await spendGuard(need.length, 1, batch))) return false;
+  if (batch) {
+    const c = await refreshConn();
+    if (!c.ok) { cvStatus(`Connect an image AI first (${c.label})`, true); return false; }
+    await submitFixBatch(need, c);
+    return true;
+  }
   let n = 0;
   for (const e of need) {
     if (cvStop) return false;
@@ -471,7 +533,17 @@ async function cvRunFixes(list) {
   await cvSave(); terminateOcr();
   return true;
 }
-
+async function submitFixBatch(list, c) {
+  const items = list.map(e => {
+    e.fixAttempts = (e.fixAttempts || 0) + 1;
+    return { key: `${e.id}#${e.fixAttempts}`, prompt: fixPromptFor(e), refImages: [e.img], target: { kind: 'fix', id: e.id } };
+  });
+  const recs = await submitBatch(items, { model: settings.model, kind: 'fix', ctx: batchCtx(c), label: `${items.length} AI fix${items.length > 1 ? 'es' : ''}` });
+  list.forEach(e => { e.batchPending = true; e.status = 'done'; updateCvTile(e); });
+  await cvSave();
+  cvStatus(`Sent ${items.length} AI fix(es) to Google as a half-price batch (${recs.length} job${recs.length > 1 ? 's' : ''}). They fill in as they finish — usually minutes, at most 24 h. You can close the app.`);
+  renderBatchBars(); scheduleBatchPoll(5000);
+}
 $('#cvAdd').addEventListener('click', async () => {
   const ready = cv.filter(e => e.card);
   if (!ready.length) { cvStatus('No matched cards yet. Read & match, or type names in.', true); return; }
@@ -522,7 +594,7 @@ async function cvProcess({ quiet = false } = {}) {
     for (const e of cv) {
       if (cvStop) return false;
       cvStatus(`Building finished card ${++n} of ${cv.length}…`);
-      if (!e.result) {
+      if (!e.result && !(e.mode === 'aifix' && e.batchPending && !e.fixed)) {
         try { e.result = await cvOutput(e); e.err = null; }
         catch (err) { e.err = err.message; e.result = await cvOutput({ ...e, mode: 'original' }); }
       }
@@ -628,6 +700,7 @@ async function renderCvView() {
   $('#cvvMode').value = e.mode;
   $('#cvvCrop').value = e.crop || 'standard';
   $('#cvvCropWrap').hidden = e.mode !== 'rebuild';
+  if (cvvShow === 'result' && e.mode === 'patch' && e.patchNote) { $('#cvvStatus').className = 'status'; $('#cvvStatus').textContent = e.patchNote; }
   $('#cvvLink').hidden = !e.card; if (e.card) $('#cvvLink').href = e.card.scryfall_uri;
   const segFixed = document.querySelector('#cvView [data-show=fixed]'); segFixed.hidden = !e.fixed;
   if (cvvShow === 'fixed' && !e.fixed) cvvShow = 'original';
@@ -657,7 +730,7 @@ async function renderCvView() {
   else if (cvvShow === 'fixed') img.src = e.fixed;
   else {
     if (e.mode === 'aifix' && !e.fixed) { img.src = e.img; $('#cvvStatus').textContent = 'AI fix hasn’t run yet — press Process, or switch Output.'; return; }
-    try { e.result = e.result || await cvOutput(e); img.src = e.result; updateCvTile(e); }
+    try { e.result = e.result || await cvOutput(e); img.src = e.result; updateCvTile(e); if (e.mode === 'patch' && e.patchNote) { $('#cvvStatus').className = 'status'; $('#cvvStatus').textContent = e.patchNote; } }
     catch (err) { $('#cvvStatus').textContent = err.message; img.src = e.img; }
   }
 }
@@ -891,6 +964,130 @@ window.addEventListener('altart-shared-image', () => checkIncoming());
 window.altArtReceiveImage = routeIncoming; // same path the Android share uses (handy for testing)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkIncoming(); });
 
+// ---------- AI spending & batch jobs ----------
+const batchArt = new Set(); // art keys waiting on a batch
+function batchCtx(c) { return { useServer: c.useServer, serverBase: c.base, token: settings.token, apiKey: settings.apiKey }; }
+// Check the monthly budget and confirm bigger runs. quiet = no confirm (used for retries).
+async function spendGuard(n, inputs = 1, batch = false, quiet = false) {
+  if (settings.provider !== 'gemini') {
+    return quiet || n < 5 || confirm(`This makes ${n} images with ${PROVIDER_NAME[settings.provider]}. Each one is billed by them. Continue?`);
+  }
+  const est = estimate(settings.model, n, { inputs, size: settings.imageSize, thinking: settings.thinking, batch });
+  const s2 = spent(), budget = +settings.aiBudget || 0;
+  if (est != null && budget > 0 && s2.total + est > budget) {
+    alert(`That would take this month's AI spending to about ${money(s2.total + est)}, over your ${money(budget)} budget (spent so far: ${money(s2.total)}).\n\nUse Patch text (free), fewer cards, batch mode, or raise the budget in ⚙ Settings › AI spending.`);
+    return false;
+  }
+  if (quiet || n < 3) return true;
+  return confirm(`Make ${n} image${n > 1 ? 's' : ''} with ${MODELS.find(m => m.id === settings.model)?.label || settings.model}${batch ? ' as a half-price batch' : ''}?\n\nEstimated cost: about ${money(est)}\nSpent this month: ${money(s2.total)} of your ${money(budget)} budget`);
+}
+let batchTimer = null, batchChecking = false;
+function scheduleBatchPoll(ms = 30000) {
+  clearTimeout(batchTimer);
+  if (pendingJobs().length) batchTimer = setTimeout(pollBatches, ms);
+}
+async function pollBatches() {
+  if (batchChecking || document.hidden) { scheduleBatchPoll(); return; }
+  const list = pendingJobs(); if (!list.length) return;
+  batchChecking = true;
+  const retries = [];
+  try {
+    const c = await refreshConn();
+    if (!c.ok) return;
+    for (const rec of list) {
+      try {
+        await checkJob(rec, batchCtx(c), async (item, res) => {
+          const t = item.target || {};
+          if (t.kind === 'art') {
+            batchArt.delete(t.key);
+            if (res.image) {
+              const img = await downscale(await toDataUrl(res.image), 1400, 'image/jpeg', 0.92);
+              const r = (await store.get(t.key)) || { versions: [], cur: 0 };
+              r.versions.push(img); if (r.versions.length > 4) r.versions.shift(); r.cur = r.versions.length - 1;
+              await store.set(t.key, r); errors.delete(t.key);
+            } else errors.set(t.key, res.error);
+            const i = deck.findIndex(d => d.card.faces.some((_, fi) => artKey(d.card, fi) === t.key));
+            if (i >= 0) refreshTile(i);
+          } else if (t.kind === 'fix') {
+            const e = cv.find(x => x.id === t.id); if (!e) return;
+            e.batchPending = false;
+            if (res.image) {
+              const up = await upscaleCard(await urlToCanvas(await toDataUrl(res.image)));
+              e.fixed = up.toDataURL('image/jpeg', 0.93); e.fixedBy = 'batch';
+              const ocr = await readCard(up);
+              e.fixOcr = `${ocr.top}\n${ocr.text}`;
+              const v = await judgeFix(e);
+              e.result = null;
+              if (v === 'retry') retries.push(e);
+            } else { e.err = res.error; }
+            updateCvTile(e);
+          }
+        });
+      } catch (err) { console.warn('batch check', err); }
+    }
+    if (retries.length && await spendGuard(retries.length, 1, true, true)) await submitFixBatch(retries, c);
+    await cvSave(); terminateOcr(); updateArtStatus();
+  } finally {
+    batchChecking = false; renderBatchBars(); scheduleBatchPoll();
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && pendingJobs().length) pollBatches(); });
+function renderBatchBars() {
+  const p = pendingJobs();
+  const n = p.reduce((a, j) => a + j.count, 0);
+  document.querySelectorAll('.batch-bar').forEach(el => {
+    el.hidden = !p.length;
+    if (!p.length) return;
+    const oldest = Math.min(...p.map(j => j.created));
+    const mins = Math.round((Date.now() - oldest) / 60000);
+    el.innerHTML = `⏳ <b>${n}</b> image${n > 1 ? 's' : ''} in ${p.length} half-price batch job${p.length > 1 ? 's' : ''} · sent ${mins < 1 ? 'just now' : mins + ' min ago'} · checking every 30 s <button class="btn ghost" data-batch="check">Check now</button>`;
+  });
+  renderSpend();
+}
+document.addEventListener('click', ev => { if (ev.target.closest('[data-batch="check"]')) pollBatches(); });
+function renderSpend() {
+  const box = $('#spendBox'); if (!box) return;
+  const s2 = spent(), budget = +settings.aiBudget || 0;
+  const pct = budget ? Math.min(100, s2.total / budget * 100) : 0;
+  box.innerHTML = `This month: <b>${money(s2.total)}</b>${budget ? ` of ${money(budget)}` : ''} · ${s2.images} image${s2.images === 1 ? '' : 's'}${s2.batchImages ? ` (${s2.batchImages} batch)` : ''}` +
+    (budget ? `<div class="spend-meter"><span style="width:${pct}%"></span></div>` : '');
+  const all = batchJobs();
+  $('#batchList').innerHTML = all.length ? all.slice(0, 10).map((j, i) => `<div class="item"><span>${esc(j.label || j.kind)}<small>${esc(j.state.replace('JOB_STATE_', '').toLowerCase())}${j.finished ? ` · ${j.ok || 0} done${j.failed ? `, ${j.failed} failed` : ''}` : ''} · ${new Date(j.created).toLocaleString()}</small></span>${j.finished ? '' : `<button class="btn ghost" data-cancel="${i}">Cancel</button>`}</div>`).join('') + (all.some(j => j.finished) ? '<button class="btn ghost" id="clearJobs">Clear finished</button>' : '')
+    : '<p class="hint small">No batch jobs yet.</p>';
+  const p = priceFor(settings.model);
+  const est1 = estimate(settings.model, 1, { inputs: 1, size: settings.imageSize, thinking: settings.thinking });
+  const estB = canBatch(settings.model) ? estimate(settings.model, 1, { inputs: 1, size: settings.imageSize, thinking: settings.thinking, batch: true }) : null;
+  if ($('#modelPrice')) $('#modelPrice').textContent = p ? `≈ ${money(est1)} per image${estB != null ? ` · ${money(estB)} with half-price batch` : ' · no batch price for this model'} (at ${settings.imageSize}, ${settings.thinking} thinking).` : '';
+}
+$('#batchList').addEventListener('click', async ev => {
+  if (ev.target.id === 'clearJobs') { clearFinished(); renderSpend(); return; }
+  const b = ev.target.closest('[data-cancel]'); if (!b) return;
+  const rec = batchJobs()[+b.dataset.cancel];
+  if (!rec || !confirm('Cancel this batch job? Images already made are still charged.')) return;
+  const c = await refreshConn();
+  try { await cancelJob(rec, batchCtx(c)); } catch (err) { alert('Could not cancel: ' + err.message); }
+  rec.items.forEach(it => { if (it.target?.kind === 'fix') { const e = cv.find(x => x.id === it.target.id); if (e) { e.batchPending = false; updateCvTile(e); } } if (it.target?.kind === 'art') batchArt.delete(it.target.key); });
+  renderBatchBars();
+});
+window.addEventListener('ai-spend', renderSpend);
+window.addEventListener('batch-jobs', renderBatchBars);
+// settings controls
+document.querySelectorAll('.useBatch').forEach(el => {
+  el.checked = settings.useBatch;
+  el.addEventListener('change', () => { settings.useBatch = el.checked; saveSettings(); document.querySelectorAll('.useBatch').forEach(x => { x.checked = settings.useBatch; }); renderSpend(); });
+});
+$('#aiBudget').value = settings.aiBudget;
+$('#aiBudget').addEventListener('change', e => { settings.aiBudget = Math.max(0, +e.target.value || 0); saveSettings(); renderSpend(); });
+$('#imageSize').value = settings.imageSize;
+$('#imageSize').addEventListener('change', e => { settings.imageSize = e.target.value; saveSettings(); renderSpend(); });
+$('#thinking').value = settings.thinking;
+$('#thinking').addEventListener('change', e => { settings.thinking = e.target.value; saveSettings(); renderSpend(); });
+$('#fixRetries').value = String(settings.fixRetries);
+$('#fixRetries').addEventListener('change', e => { settings.fixRetries = +e.target.value; saveSettings(); });
+$('#resetSpend').addEventListener('click', () => { if (confirm('Reset this month’s spending count to $0? (This only resets the app’s estimate, not Google’s billing.)')) resetMonth(); });
+$('#cvMismatchMode').value = settings.cvMismatchMode;
+$('#cvMismatchMode').addEventListener('change', e => { settings.cvMismatchMode = e.target.value; saveSettings(); cv.forEach(x => autoMode(x)); cvSave(); renderCvList(); });
+
 // ---------- export settings ----------
 const EXPORT_MODES = isNative()
   ? [['documents', 'Documents folder (find it in the Files app)'], ['both', 'Documents folder, then open the share sheet'], ['share', 'Share sheet only (Drive, email, …)']]
@@ -934,7 +1131,7 @@ $('#forgetFolder').addEventListener('click', async () => { await forgetWebFolder
 const modelSel = $('#model');
 modelSel.innerHTML = MODELS.map(m => `<option value="${m.id}">${esc(m.label)}</option>`).join('');
 modelSel.value = settings.model;
-modelSel.addEventListener('change', () => { settings.model = modelSel.value; saveSettings(); });
+modelSel.addEventListener('change', () => { settings.model = modelSel.value; saveSettings(); renderSpend(); });
 // provider picker
 $('#provider').innerHTML = PROVIDERS.map(p => `<option value="${p.id}">${esc(p.label)}</option>`).join('');
 $('#provider').value = settings.provider;
@@ -1025,7 +1222,7 @@ async function refreshTile(i) {
   const keys = d.card.faces.map((_, fi) => artKey(d.card, fi));
   tile.querySelector('img').src = await thumbFor(d, 0);
   const st = tile.querySelector('.state');
-  const b = keys.some(k => busy.has(k));
+  const b = keys.some(k => busy.has(k) || batchArt.has(k));
   const err = keys.map(k => errors.get(k)).find(Boolean);
   const missing = (await Promise.all(keys.map((k, fi) => usesImage(d, fi) ? { versions: [1] } : store.get(k)))).some(r => !r?.versions?.length);
   if (b) { st.className = 'state'; st.innerHTML = '<div class="spin"></div>'; st.hidden = false; }
@@ -1097,6 +1294,23 @@ $('#genMissing').addEventListener('click', async () => {
     if (!r?.versions?.length) jobs.push({ i, fi });
   }
   if (!jobs.length) { updateArtStatus('Every card already has art. Use Reroll on any card you want to change.'); return; }
+  const batch = useBatchNow();
+  if (!(await spendGuard(jobs.length, styleRef ? 1 : 0, batch))) return;
+  if (batch) {
+    const c = await refreshConn();
+    if (!c.ok) { updateArtStatus(c.label); return; }
+    const items = jobs.map(({ i, fi }) => {
+      const d = deck[i], key = artKey(d.card, fi);
+      return { key, prompt: buildPrompt(d.card.faces[fi], d.card, settings.stylePrompt, extras[key], !!styleRef), refImages: styleRef ? [styleRef] : [], target: { kind: 'art', key } };
+    });
+    try {
+      const recs = await submitBatch(items, { model: settings.model, kind: 'art', ctx: batchCtx(c), label: `${items.length} card art` });
+      items.forEach(it => batchArt.add(it.key));
+      renderGrid(); renderBatchBars(); scheduleBatchPoll(5000);
+      updateArtStatus(`Sent ${items.length} images to Google as a half-price batch (${recs.length} job${recs.length > 1 ? 's' : ''}). Art appears as it finishes — usually minutes, at most 24 h.`);
+    } catch (err) { updateArtStatus('Batch failed: ' + err.message); }
+    return;
+  }
   queue(jobs);
 });
 $('#genStop').addEventListener('click', () => { stopFlag = true; pending.length = 0; updateArtStatus('Stopping after the cards in progress…'); });
@@ -1471,6 +1685,9 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
   showProvider();
   refreshExportUI();
   setTimeout(checkIncoming, 600);
+  pendingJobs().forEach(j => j.items.forEach(it => { if (it.target?.kind === 'art') batchArt.add(it.target.key); }));
+  renderBatchBars();
+  if (pendingJobs().length) setTimeout(pollBatches, 2500);
   const q = new URLSearchParams(location.search);
   if (q.get('code') && localStorage.getItem('or-pkce')) {
     history.replaceState(null, '', location.pathname);

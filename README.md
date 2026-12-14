@@ -28,6 +28,7 @@ The **Convert** tab turns PDF pages or images of cards (from Gemini, MPCFill or 
 2. **Upscale:** each card is resized to 63×88 mm at 300 DPI with sharpening.
 3. **Read & match:** OCR runs on the device (Tesseract, bundled for offline use). Cards are matched on Scryfall by name, and the text-match score lists any words that differ. Unmatched names autocomplete from Scryfall.
 4. **Choose per card:**
+   - **Patch text (keep original frame)** keeps the card image exactly as it is (border, frame, art, mana and set symbols, P/T) and replaces only the name, type line and rules text with Scryfall's exact text, in the card's own colors. The app then re-reads the patched card; if old text still shows (common with see-through text boxes), it rebuilds that card instead. It's free and offline, and it's the default for cards whose text doesn't match.
    - **Rebuild with Scryfall text** keeps the card's art and re-typesets it in your Frame style with exact Scryfall text. This is the default whenever the text doesn't fully match.
    - **Keep original** prints the upscaled card as is.
    - **AI fix text** asks your image AI to redraw the card with the correct text, then re-checks it.
@@ -75,6 +76,14 @@ Google and OpenAI don't let outside apps use a Gemini or ChatGPT *subscription*,
 ### Gemini models
 
 You can pick the model on the Style tab. The default is Nano Banana 2.1 (`gemini-nano-banana-2.1`); the others are Nano Banana 2 (`gemini-3.1-flash-image`), 2 Lite (`gemini-3.1-flash-lite-image`) and Pro (`gemini-3-pro-image`). Image generation needs a Gemini API key with billing enabled.
+
+## Keeping AI costs down
+
+⚙ Settings › **AI spending** tracks this month's estimated spend against a budget ($10 by default, matching Google AI Pro's monthly Cloud credit) and blocks runs that would go over it. Bigger runs show an estimate first.
+
+- **1K images and minimal thinking** by default. The app upscales to 300 DPI itself, so larger AI images only add cost.
+- **Half-price batch** (Gemini Batch API) for *Generate missing art* and AI fixes. Results arrive in minutes to hours; jobs are saved and picked up again whenever the app is open. The Docker server proxies batch jobs too.
+- **The AI fix agent** re-reads every fixed card. If the text isn't right, it retries with the exact words that were wrong (up to 2 retries), then falls back to free Patch text.
 
 ## Share to Alt-Art Studio (Android)
 
