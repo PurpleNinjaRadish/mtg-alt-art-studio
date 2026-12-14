@@ -192,3 +192,4 @@ dialog { position: fixed; }
 .batch-bar .btn { padding: 4px 10px; font-size: 13px; }
 .spend-meter { height: 8px; border-radius: 99px; background: var(--bg); overflow: hidden; margin-top: 6px; }
 .spend-meter span { display: block; height: 100%; background: linear-gradient(90deg, #6fcf8e, #f2b84b); }
+.patch-sliders .lbl { margin: 4px 0; }

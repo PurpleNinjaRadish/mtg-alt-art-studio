@@ -314,10 +314,12 @@ function ocrPrep(canvas, scale = 1.6) {
   return c;
 }
 
-export async function readCard(cardCanvas) {
+// The OCR engine is shared, so reads take turns (settings change between kinds of reads).
+let ocrChain = Promise.resolve();
+function exclusive(fn) { const p = ocrChain.then(fn, fn); ocrChain = p.catch(() => {}); return p; }
+export function readCard(cardCanvas) {
   clearTimeout(idleTimer);
-  reading++;
-  try { return await readCardInner(cardCanvas); } finally { reading--; }
+  return exclusive(async () => { reading++; try { return await readCardInner(cardCanvas); } finally { reading--; } });
 }
 async function readCardInner(cardCanvas) {
   const w = await ocrWorker();
@@ -366,7 +368,7 @@ const words = s => (s || '').toLowerCase().replace(/\{[^}]+\}/g, ' ').replace(/[
 // Share of the Scryfall words (rules text + type line + name) that the OCR found.
 export function textMatch(card, ocrText) { return textCompare(card, ocrText).score; }
 // Reminder text = the explanation in parentheses after a keyword, e.g. "(This creature can't be blocked…)".
-export const stripReminder = t => String(t || '').replace(/\s*\([^)]*\)/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
+export const stripReminder = t => String(t || '').replace(/\s*\([^()]*\)/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
 export const compareOpts = { ignoreReminder: true, ignoreFlavor: true };
 export function textCompare(card, ocrText) {
   const face = card.faces[0];
@@ -427,4 +429,22 @@ export function fixPrompt(face, { reminder = true, flavor = true } = {}) {
     pt,
     'Portrait card, aspect 63:88, no extra borders around the card.',
   ].filter(Boolean).join('\n');
+}
+
+// Read the text inside one area of a card (used to check a patch).
+export async function readRegion(canvas, r) {
+  if (!r || r.w < 10 || r.h < 10) return '';
+  const crop = canvasOf(r.w, r.h);
+  crop.getContext('2d').drawImage(canvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+  clearTimeout(idleTimer);
+  return exclusive(async () => {
+    reading++;
+    try {
+      const w = await ocrWorker();
+      await w.setParameters({ tessedit_pageseg_mode: '6' });
+      const { data } = await w.recognize(ocrPrep(crop, 1.8));
+      await w.setParameters({ tessedit_pageseg_mode: '3' });
+      return data.text || '';
+    } finally { reading--; }
+  });
 }

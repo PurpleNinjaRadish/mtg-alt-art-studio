@@ -13,7 +13,7 @@ function median(list) {
 }
 
 // Find the name bar, type bar and text box on a W×H card.
-export function measureRegions(canvas, { hasStat = false } = {}) {
+export function measureRegions(canvas, { hasStat = false, override = null } = {}) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const d = ctx.getImageData(0, 0, W, H).data;
   const px = (x, y) => { x = Math.max(0, Math.min(W - 1, Math.round(x))); y = Math.max(0, Math.min(H - 1, Math.round(y))); const i = (y * W + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
@@ -33,10 +33,13 @@ export function measureRegions(canvas, { hasStat = false } = {}) {
     return [a, b];
   };
   // horizontal extent of a band
-  const extent = (y0, y1, c, tol = 45) => {
-    let l = Math.round(W * 0.45), r = Math.round(W * 0.55);
-    while (l > B && colFrac(l - 1, y0, y1, c, tol) > 0.35) l--;
-    while (r < W - B && colFrac(r + 1, y0, y1, c, tol) > 0.35) r++;
+  // letters can fill whole columns, so only stop after a run of non-background columns
+  const extent = (y0, y1, c, tol = 45, gap = 14) => {
+    const ok = x => colFrac(x, y0, y1, c, tol) > 0.35;
+    let l = Math.round(W * 0.45), miss = 0, x = l;
+    while (x > B && miss < gap) { x--; if (ok(x)) { l = x; miss = 0; } else miss++; }
+    let r = Math.round(W * 0.55); miss = 0; x = r;
+    while (x < W - B && miss < gap) { x++; if (ok(x)) { r = x; miss = 0; } else miss++; }
     return [l, r];
   };
 
@@ -60,6 +63,10 @@ export function measureRegions(canvas, { hasStat = false } = {}) {
     if (b - t > H * 0.12 && r - l > W * 0.5) box = { x: l, y: t, w: r - l, h: b - t };
   }
 
+  if (override?.box) {
+    const o = override.box;
+    box = { x: Math.round(o.l * W), y: Math.round(o.t * H), w: Math.round((o.r - o.l) * W), h: Math.round((o.b - o.t) * H), manual: true };
+  }
   // type bar: a uniform band just above the text box
   let type = null;
   if (box) {
@@ -113,54 +120,96 @@ export function measureRegions(canvas, { hasStat = false } = {}) {
   };
 }
 
-function fillPatch(ctx, r, color, noise, inset, radius, exclude) {
-  const x = r.x + inset, y = r.y + inset, w = r.w - inset * 2, h = r.h - inset * 2;
-  ctx.save();
-  ctx.beginPath();
-  rr(ctx, x, y, w, h, radius);
-  if (exclude) ctx.rect(exclude.x + exclude.w, exclude.y, -exclude.w, exclude.h); // cut-out (opposite winding)
-  ctx.clip('evenodd');
-  ctx.fillStyle = `rgb(${color.join(',')})`;
-  ctx.fillRect(x, y, w, h);
-  if (noise > 1.5) {
-    const img = ctx.getImageData(x, y, w, h);
-    const a = img.data, amp = Math.min(18, noise * 0.9);
-    for (let i = 0; i < a.length; i += 4) {
-      const n = (Math.random() + Math.random() - 1) * amp;
-      a[i] += n; a[i + 1] += n; a[i + 2] += n;
-    }
-    // keep the clip: draw noise through a temporary canvas
-    const t = document.createElement('canvas'); t.width = w; t.height = h; t.getContext('2d').putImageData(img, 0, 0);
-    ctx.drawImage(t, x, y);
+// Erase the old letters inside a region but keep the paper/bar texture: every "ink" pixel
+// (far from the local background colour) is replaced by the nearest background pixel.
+function erasePatch(ctx, r, color, inset, exclude, { leftTextOnly = false } = {}) {
+  const x0 = Math.max(0, Math.round(r.x + inset)), y0 = Math.max(0, Math.round(r.y + inset));
+  const w = Math.min(W - x0, Math.round(r.w - inset * 2)), h = Math.min(H - y0, Math.round(r.h - inset * 2));
+  if (w < 8 || h < 8) return;
+  const img = ctx.getImageData(x0, y0, w, h), a = img.data;
+  const ink = new Uint8Array(w * h);
+  for (let i = 0, p = 0; i < a.length; i += 4, p++) {
+    const d = Math.hypot(a[i] - color[0], a[i + 1] - color[1], a[i + 2] - color[2]);
+    if (d > 52) ink[p] = 1;
   }
-  ctx.restore();
+  // keep anything in the exclusion box (P/T) untouched
+  if (exclude) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const gx = x0 + x, gy = y0 + y;
+    if (gx >= exclude.x && gx < exclude.x + exclude.w && gy >= exclude.y && gy < exclude.y + exclude.h) ink[y * w + x] = 2;
+  }
+  // name / type line: only erase the words on the left, not symbols further right
+  if (leftTextOnly) {
+    const colInk = x => { for (let y = 0; y < h; y++) if (ink[y * w + x] === 1) return true; return false; };
+    let start = -1, end = -1, gap = 0;
+    for (let x = 0; x < w; x++) {
+      if (colInk(x)) { if (start < 0) start = x; end = x; gap = 0; }
+      else if (start >= 0 && ++gap > 30) break;
+    }
+    const stop = end < 0 ? -1 : end + 4;
+    for (let y = 0; y < h; y++) for (let x = stop + 1; x < w; x++) if (ink[y * w + x] === 1) ink[y * w + x] = 2;
+  }
+  // grow the ink mask by 2 px to catch anti-aliased edges
+  const grow = new Uint8Array(ink);
+  for (let pass = 0; pass < 2; pass++) {
+    const src = pass ? grow.slice() : ink;
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const p = y * w + x;
+      if (src[p] === 1) continue;
+      if (src[p] !== 2 && (src[p - 1] === 1 || src[p + 1] === 1 || src[p - w] === 1 || src[p + w] === 1)) grow[p] = 1;
+    }
+  }
+  const out = new Uint8ClampedArray(a);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = y * w + x;
+    if (grow[p] !== 1) continue;
+    let src = -1;
+    for (let k = 1; k <= 26 && src < 0; k++) {
+      for (const [dx, dy] of [[-k, 0], [k, 0], [0, -k], [0, k], [-k, -k], [k, k], [-k, k], [k, -k]]) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        if (grow[yy * w + xx] === 0) { src = yy * w + xx; break; }
+      }
+    }
+    const o = p * 4;
+    if (src >= 0) { const q = src * 4; out[o] = a[q]; out[o + 1] = a[q + 1]; out[o + 2] = a[q + 2]; }
+    else { out[o] = color[0]; out[o + 1] = color[1]; out[o + 2] = color[2]; }
+  }
+  // soften the filled spots so they blend in
+  const res = new Uint8ClampedArray(out);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const p = y * w + x; if (grow[p] !== 1) continue;
+    for (let c = 0; c < 3; c++) {
+      let s2 = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s2 += out[((y + dy) * w + x + dx) * 4 + c];
+      res[p * 4 + c] = s2 / 9;
+    }
+  }
+  img.data.set(res);
+  ctx.putImageData(img, x0, y0);
 }
 
 // Returns { ok, canvas, report }. `frame` supplies fonts and text options.
-export async function patchText(source, face, frame = {}) {
+export async function patchText(source, face, frame = {}, { override = null, name: doName = true, type: doType = true } = {}) {
   const f = { ...DEFAULT_FRAME, ...frame };
   await loadFonts(f.titleFont, f.bodyFont, f.typeFont);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(source, 0, 0, W, H);
-  const m = measureRegions(c, { hasStat: face.power != null || face.loyalty != null || face.defense != null });
+  const m = measureRegions(c, { hasStat: face.power != null || face.loyalty != null || face.defense != null, override });
   const done = [];
-  if (m.box && m.solidity < 0.5) {
-    return { ok: false, canvas: c, report: 'This card’s text box is see-through (art shows behind it), so it was rebuilt instead — Rebuild keeps the art and redraws the frame.' };
-  }
+
   const tw = titleWeight(f.titleFont);
   const titleRGB = hexToRgb(m.values.titleColor), textHex = m.values.textColor;
 
-  if (m.name) {
-    fillPatch(ctx, m.name, hexToRgb(m.values.barColor), m.grain.name, 5, 6);
+  if (m.name && doName) {
+    erasePatch(ctx, m.name, hexToRgb(m.values.barColor), 4, null, { leftTextOnly: true });
     const size = fitLine(ctx, face.name, m.name.w - 30, Math.min(f.titleSize, Math.round(m.name.h * 0.58)), f.titleFont, tw);
     ctx.fillStyle = `rgb(${titleRGB.join(',')})`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.font = `${tw} ${size}px "${f.titleFont}"`;
     ctx.fillText(face.name, m.name.x + 14, m.name.y + m.name.h / 2 + 2);
     done.push('name');
   }
-  if (m.type) {
-    fillPatch(ctx, m.type, m.type.color, m.grain.type, 5, 6);
+  if (m.type && doType) {
+    erasePatch(ctx, m.type, m.type.color, 4, null, { leftTextOnly: true });
     const yFont = f.typeFont === 'same' ? f.titleFont : f.typeFont, yw = titleWeight(yFont);
     const size = fitLine(ctx, face.type_line, m.type.w - 30, Math.min(f.typeSize, Math.round(m.type.h * 0.56)), yFont, yw);
     const ink = dist(m.type.color, titleRGB) > 90 ? titleRGB : (m.type.color[0] + m.type.color[1] + m.type.color[2] > 380 ? [20, 18, 16] : [246, 242, 232]);
@@ -170,7 +219,7 @@ export async function patchText(source, face, frame = {}) {
     done.push('type line');
   }
   if (m.box) {
-    fillPatch(ctx, m.box, hexToRgb(m.values.boxColor), m.grain.box, 6, 8, m.pt);
+    erasePatch(ctx, m.box, hexToRgb(m.values.boxColor), 5, m.pt);
     const pad = 18;
     const usableH = (m.pt ? Math.max(m.box.h * 0.55, m.pt.y - m.box.y + 6) : m.box.h) - pad * 2;
     const fit = fitRules(ctx, face, { ...f, textColor: textHex }, m.box.w - pad * 2, usableH, 0);
@@ -178,6 +227,8 @@ export async function patchText(source, face, frame = {}) {
     drawRules(ctx, fit, m.box.x + pad, top, m.box.w - pad * 2, textHex, m.values.accent, f);
     done.push('rules text');
   }
-  const ok = done.includes('rules text') || done.includes('name');
-  return { ok, canvas: c, report: ok ? `Replaced the ${done.join(', ')}; frame, art, symbols and P/T kept.` : 'Couldn’t find this card’s text box — try Rebuild for this one.' };
+  const ok = done.includes('rules text');
+  const regions = { name: doName ? m.name : null, type: doType ? m.type : null, box: m.box, pt: m.pt };
+  return { ok, canvas: c, regions, auto: m.box && !m.box.manual ? { l: m.box.x / W, t: m.box.y / H, r: (m.box.x + m.box.w) / W, b: (m.box.y + m.box.h) / H } : null,
+    report: ok ? `Replaced the ${done.join(', ')}; frame, art, symbols and P/T kept.` : 'Couldn’t find this card’s text box. Set the text area by hand below.' };
 }

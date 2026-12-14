@@ -446,6 +446,22 @@
             <label class="lbl" id="cvvCropWrap">Art area
               <select id="cvvCrop"></select></label>
           </div>
+          <div id="cvvPatchBox" class="gem-box" hidden>
+            <h4>Text area to replace</h4>
+            <div class="row">
+              <label class="check"><input type="checkbox" id="cvvPName" checked /> Name</label>
+              <label class="check"><input type="checkbox" id="cvvPType" checked /> Type line</label>
+              <label class="check"><input type="checkbox" id="cvvPShow" checked /> Show areas</label>
+              <button id="cvvPAuto" class="btn ghost">Auto-detect again</button>
+            </div>
+            <div class="grid2 patch-sliders">
+              <label class="lbl">Left <span class="val" id="vPl"></span><input type="range" id="cvvPl" min="0" max="50" step="0.5" /></label>
+              <label class="lbl">Right <span class="val" id="vPr"></span><input type="range" id="cvvPr" min="50" max="100" step="0.5" /></label>
+              <label class="lbl">Top <span class="val" id="vPt"></span><input type="range" id="cvvPt" min="40" max="95" step="0.5" /></label>
+              <label class="lbl">Bottom <span class="val" id="vPb"></span><input type="range" id="cvvPb" min="50" max="100" step="0.5" /></label>
+            </div>
+            <p class="hint small">Pink box = the rules-text area being replaced. Move the edges until it covers all of the old text but not the frame.</p>
+          </div>
           <div class="cmp-head"><h4>Text comparison</h4>
             <span class="legend"><span class="dx-miss">on Scryfall, not on the card</span> <span class="dx-extra">on the card, not on Scryfall</span> <span class="dx-soft">ignored</span></span></div>
           <div id="cvvCmpTabs" class="seg small" hidden><button data-cmp="orig" class="on">Original card</button><button data-cmp="fixed">AI-fixed card</button></div>

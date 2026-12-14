@@ -2,7 +2,7 @@ import { TITLE_FONTS, BODY_FONTS, loadFonts, registerCustomFont, customFonts } f
 import './style.css';
 import { parseDecklist, countCards, csvToDecklist, looksLikeCsv } from './deck.js';
 import { lookupDeck, fuzzyCard, exactCard, autocomplete } from './scryfall.js';
-import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, identify, textMatch, textCompare, textExtras, fixPrompt, terminateOcr, compareOpts, stripReminder } from './convert.js';
+import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, readRegion, identify, textMatch, textCompare, textExtras, fixPrompt, terminateOcr, compareOpts, stripReminder } from './convert.js';
 import { MODELS, buildPrompt, detectServer, geminiOptions } from './gemini.js';
 import { estimate, spent, resetMonth, money, canBatch, priceFor } from './cost.js';
 import { submitBatch, checkJob, pendingJobs, jobs as batchJobs, cancelJob, clearFinished } from './batch.js';
@@ -232,7 +232,7 @@ let cv = [];            // converted cards
 let cvStop = false;
 let cvBusy = false;
 let cvBusyProcess = false;
-const cvSave = () => store.set('cv-session', cv.map(({ canvas: _c, ...e }) => e)).catch(() => {});
+const cvSave = () => store.set('cv-session', cv.map(({ canvas: _c, _building: _b, ...e }) => e)).catch(() => {});
 const MODE_LABEL = { patch: 'Patch text (keep original frame)', rebuild: 'Rebuild with Scryfall text', original: 'Keep original (upscaled)', aifix: 'AI-fixed image (API or Gemini app)' };
 function urlToCanvas(url) {
   return new Promise((res, rej) => {
@@ -315,7 +315,7 @@ function cvTile(e) {
     <img src="${e.result || e.img}" alt="${esc(e.name || 'card')}" data-act="open" title="Open: compare text and preview" />
     <div class="side">
       <input value="${esc(e.card ? e.card.name : e.name)}" list="cvNames" data-act="name" placeholder="Card name" aria-label="Card name" />
-      <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${e.result ? '<span class="badge ok">Processed</span>' : ''}${e.result && e.mode === 'patch' ? (e.patchFellBack ? '<span class="badge warn" title="Patching wasn’t clean, so it was rebuilt">Rebuilt instead</span>' : `<span class="badge ok">Patched ${Math.round((e.patchScore || 0) * 100)}%</span>`) : ''}${e.geminiPending ? '<span class="badge gem">Waiting for Gemini</span>' : ''}${e.batchPending ? '<span class="badge gem">In half-price batch</span>' : ''}${e.fixNote ? `<span class="badge ${e.fixScore >= 0.95 ? 'ok' : 'warn'}" title="${esc(e.fixNote)}">${e.fixScore >= 0.95 ? 'AI fix ✓' : 'AI fix → Patch'}</span>` : ''}${e.fixedBy === 'gemini-app' ? '<span class="badge gem">Fixed in Gemini</span>' : ''}${st}</div>${missLine}
+      <div class="badges">${e.card ? `<a class="badge ok" href="${esc(e.card.scryfall_uri)}" target="_blank" rel="noopener">✓ Scryfall</a>` : (e.status === 'done' ? '<span class="badge bad">Not matched — type the name</span>' : '')}${scoreBadge}${fixBadge}${e.result ? '<span class="badge ok">Processed</span>' : ''}${e.result && e.mode === 'patch' ? (e.patchState === 'nobox' ? '<span class="badge bad" title="Open the card and set the text area">Text box not found</span>' : e.patchState === 'check' ? `<span class="badge warn" title="${esc(e.patchNote || '')}">Patched — check ${Math.round((e.patchScore || 0) * 100)}%</span>` : `<span class="badge ok">Patched ${Math.round((e.patchScore || 0) * 100)}%</span>`) : ''}${e.geminiPending ? '<span class="badge gem">Waiting for Gemini</span>' : ''}${e.batchPending ? '<span class="badge gem">In half-price batch</span>' : ''}${e.fixNote ? `<span class="badge ${e.fixScore >= 0.95 ? 'ok' : 'warn'}" title="${esc(e.fixNote)}">${e.fixScore >= 0.95 ? 'AI fix ✓' : 'AI fix → Patch'}</span>` : ''}${e.fixedBy === 'gemini-app' ? '<span class="badge gem">Fixed in Gemini</span>' : ''}${st}</div>${missLine}
       <select data-act="mode">${Object.entries(MODE_LABEL).map(([k, v]) => `<option value="${k}" ${e.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <select data-act="crop" ${e.mode === 'rebuild' ? '' : 'hidden'}>${Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}" ${e.crop === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
       <div class="mini"><button class="btn ghost" data-act="open">Compare</button><button class="btn ghost" data-act="read">Re-read</button><button class="btn ghost" data-act="gemini" title="Fix the text in the Gemini app">Gemini</button><button class="btn ghost" data-act="match" title="Make a Frame preset from this card's border and colors">Match frame</button></div>
@@ -429,27 +429,34 @@ async function cvOutput(e, { stamp = true, type = 'image/jpeg' } = {}) {
   const q = type === 'image/png' ? undefined : 0.93;
   if (e.mode === 'patch') {
     if (!e.card) throw new Error('Needs a Scryfall match to patch the text');
-    const res = await patchText(await urlToCanvas(e.img), e.card.faces[0], frame);
-    e.patchNote = res.report;
-    if (res.ok && e.patchChecked !== frameVer) {
-      // check our own work: re-read the patched card and compare with Scryfall
-      const ocr = await readCard(res.canvas);
-      e.patchScore = textMatch(e.card, `${ocr.top}\n${ocr.text}`);
-      e.patchExtras = textExtras(e.card, `${ocr.top}\n${ocr.text}`);
-      e.patchChecked = frameVer;
+    const face = e.card.faces[0];
+    const src = await urlToCanvas(e.img);
+    const res = await patchText(src, face, frame, { override: e.patchArea ? { box: e.patchArea } : null, name: e.patchName !== false, type: e.patchType !== false });
+    e.patchAuto = res.auto || e.patchAuto || null;
+    e.patchRegions = res.regions;
+    if (!res.ok) {
+      // never swap the frame: keep the card as it was and ask for the text area
+      e.patchState = 'nobox'; e.patchNote = res.report; e.patchScore = null; e.patchExtras = [];
+      const c = await urlToCanvas(e.img); if (stamp) stampProxy(c);
+      return c.toDataURL(type, q);
+    }
+    const key = `${frameVer}|${JSON.stringify(e.patchArea || null)}|${e.patchName !== false}|${e.patchType !== false}`;
+    if (e.patchChecked !== key) {
+      // check only what was patched: read those areas back and compare with Scryfall
+      const rg = res.regions;
+      const read = [await readRegion(res.canvas, rg.name), await readRegion(res.canvas, rg.type), await readRegion(res.canvas, rg.box)].join('\n');
+      const want = { ...e.card, faces: [{ ...face, name: rg.name ? face.name : '', type_line: rg.type ? face.type_line : '' }] };
+      e.patchRead = read;
+      e.patchScore = textMatch(want, read);
+      e.patchExtras = textExtras(want, read);
+      e.patchChecked = key;
       terminateOcr();
     }
-    const leftovers = (e.patchExtras || []).length;
-    if (!res.ok || (e.patchScore != null && e.patchScore < 0.9) || leftovers > 2) {
-      const why = !res.ok ? res.report
-        : leftovers > 2 ? `Old text was still visible after patching (${e.patchExtras.slice(0, 4).join(', ')}…), common with see-through text boxes, so this card was rebuilt instead.`
-        : `Patching left text that reads only ${Math.round(e.patchScore * 100)}% like Scryfall, so this card was rebuilt instead.`;
-      const out = await cvOutput({ ...e, mode: 'rebuild' }, { stamp, type });
-      e.patchNote = why; e.patchFellBack = true;
-      return out;
-    }
-    e.patchFellBack = false;
-    e.patchNote = `${res.report} Patched text reads ${Math.round(e.patchScore * 100)}% like Scryfall.`;
+    const leftovers = e.patchExtras || [];
+    e.patchState = e.patchScore >= 0.9 && leftovers.length <= 2 ? 'ok' : 'check';
+    e.patchNote = e.patchState === 'ok'
+      ? `${res.report} Patched text reads ${Math.round(e.patchScore * 100)}% like Scryfall.`
+      : `Patched, but please check it: the new text reads ${Math.round(e.patchScore * 100)}% like Scryfall${leftovers.length ? `, and some old words may still show (${leftovers.slice(0, 5).join(', ')})` : ''}. Adjust the text area below if part of the old text was missed.`;
     if (stamp) stampProxy(res.canvas);
     return res.canvas.toDataURL(type, q);
   }
@@ -659,18 +666,18 @@ const cvvDlg = $('#cvView');
 $('#cvvCrop').innerHTML = Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
 
 function dispTokens(text, { soft = false } = {}) {
+  const str = String(text || '');
+  // reminder text = properly paired parentheses only (a stray "(" from a misread is ignored)
+  const spans = [];
+  if (compareOpts.ignoreReminder) for (const m of str.matchAll(/\([^()]*\)/g)) spans.push([m.index, m.index + m[0].length]);
+  const inSpan = i => spans.some(([a2, b2]) => i >= a2 && i < b2);
   const out = [];
-  let depth = 0;
-  String(text || '').split('\n').forEach((line, li) => {
-    if (li) out.push({ nl: true });
-    line.split(/\s+/).filter(Boolean).forEach(t => {
-      const opens = (t.match(/\(/g) || []).length, closes = (t.match(/\)/g) || []).length;
-      const inParen = depth > 0 || opens > 0;
-      depth = Math.max(0, depth + opens - closes);
-      const ignored = soft || (compareOpts.ignoreReminder && inParen);
-      out.push({ t, k: ignored || t.includes('{') ? '' : t.toLowerCase().replace(/[^a-z0-9]/g, ''), soft: ignored });
-    });
-  });
+  let lineNo = 0;
+  for (const m of str.matchAll(/\n|[^\s]+/g)) {
+    if (m[0] === '\n') { out.push({ nl: true }); lineNo++; continue; }
+    const t = m[0], ignored = soft || inSpan(m.index);
+    out.push({ t, k: ignored || t.includes('{') ? '' : t.toLowerCase().replace(/[^a-z0-9]/g, ''), soft: ignored });
+  }
   return out;
 }
 // Word-level diff (longest common subsequence on normalised words).
@@ -700,6 +707,8 @@ async function renderCvView() {
   $('#cvvMode').value = e.mode;
   $('#cvvCrop').value = e.crop || 'standard';
   $('#cvvCropWrap').hidden = e.mode !== 'rebuild';
+  $('#cvvPatchBox').hidden = e.mode !== 'patch';
+  if (e.mode === 'patch') syncPatchControls(e);
   if (cvvShow === 'result' && e.mode === 'patch' && e.patchNote) { $('#cvvStatus').className = 'status'; $('#cvvStatus').textContent = e.patchNote; }
   $('#cvvLink').hidden = !e.card; if (e.card) $('#cvvLink').href = e.card.scryfall_uri;
   const segFixed = document.querySelector('#cvView [data-show=fixed]'); segFixed.hidden = !e.fixed;
@@ -730,10 +739,48 @@ async function renderCvView() {
   else if (cvvShow === 'fixed') img.src = e.fixed;
   else {
     if (e.mode === 'aifix' && !e.fixed) { img.src = e.img; $('#cvvStatus').textContent = 'AI fix hasn’t run yet — press Process, or switch Output.'; return; }
-    try { e.result = e.result || await cvOutput(e); img.src = e.result; updateCvTile(e); if (e.mode === 'patch' && e.patchNote) { $('#cvvStatus').className = 'status'; $('#cvvStatus').textContent = e.patchNote; } }
+    try {
+      if (e.mode === 'patch' && !e.result) { $('#cvvStatus').className = 'status'; $('#cvvStatus').textContent = 'Patching and checking the text…'; }
+      if (!e.result) { e._building = e._building || cvOutput(e).finally(() => { e._building = null; }); e.result = await e._building; }
+      img.src = e.mode === 'patch' && $('#cvvPShow').checked ? await drawAreas(e.result, e.patchRegions) : e.result;
+      updateCvTile(e);
+      if (e.mode === 'patch') { syncPatchControls(e); $('#cvvStatus').className = 'status' + (e.patchState === 'ok' ? '' : ' err'); $('#cvvStatus').textContent = e.patchNote || ''; }
+    }
     catch (err) { $('#cvvStatus').textContent = err.message; img.src = e.img; }
   }
 }
+// ----- Patch text: manual text area -----
+async function drawAreas(url, rg) {
+  if (!rg) return url;
+  const c = await urlToCanvas(url), x = c.getContext('2d');
+  x.lineWidth = 4; x.setLineDash([12, 8]);
+  for (const [r, col] of [[rg.box, '#ff3d8b'], [rg.name, '#33b5ff'], [rg.type, '#33b5ff'], [rg.pt, '#ffd23d']]) {
+    if (!r) continue; x.strokeStyle = col; x.strokeRect(r.x, r.y, r.w, r.h);
+  }
+  return c.toDataURL('image/jpeg', 0.9);
+}
+function patchAreaOf(e) { return e.patchArea || e.patchAuto || { l: 0.07, t: 0.64, r: 0.93, b: 0.92 }; }
+function syncPatchControls(e) {
+  const a = patchAreaOf(e);
+  const set = (id, v) => { $('#cvvP' + id).value = (v * 100).toFixed(1); $('#vP' + id).textContent = `${(v * 100).toFixed(1)}%`; };
+  set('l', a.l); set('r', a.r); set('t', a.t); set('b', a.b);
+  $('#cvvPName').checked = e.patchName !== false; $('#cvvPType').checked = e.patchType !== false;
+}
+let patchTimer;
+function patchAreaChanged() {
+  const e = cv[cvvIdx]; if (!e) return;
+  const v = id => +$('#cvvP' + id).value / 100;
+  e.patchArea = { l: v('l'), r: v('r'), t: v('t'), b: Math.max(v('b'), v('t') + 0.05) };
+  ['l', 'r', 't', 'b'].forEach(id => { $('#vP' + id).textContent = `${(+$('#cvvP' + id).value).toFixed(1)}%`; });
+  e.result = null; clearTimeout(patchTimer);
+  patchTimer = setTimeout(() => { cvvShow = 'result'; cvSave(); renderCvView(); }, 350);
+}
+['l', 'r', 't', 'b'].forEach(id => $('#cvvP' + id).addEventListener('input', patchAreaChanged));
+$('#cvvPName').addEventListener('change', ev => { const e = cv[cvvIdx]; e.patchName = ev.target.checked; e.result = null; cvvShow = 'result'; cvSave(); renderCvView(); });
+$('#cvvPType').addEventListener('change', ev => { const e = cv[cvvIdx]; e.patchType = ev.target.checked; e.result = null; cvvShow = 'result'; cvSave(); renderCvView(); });
+$('#cvvPShow').addEventListener('change', () => { cvvShow = 'result'; renderCvView(); });
+$('#cvvPAuto').addEventListener('click', () => { const e = cv[cvvIdx]; e.patchArea = null; e.patchAuto = null; e.result = null; cvvShow = 'result'; cvSave(); renderCvView(); });
+
 function openCvView(i) { $('#cvvGemSteps').hidden = !cv[i]?.geminiPending; cvvIdx = i; cvvShow = cv[i]?.result ? 'result' : 'original'; cvvCmp = 'orig'; $('#cvvStatus').textContent = ''; openModal(cvvDlg); renderCvView(); }
 onTap($('#cvvClose'), () => closeModal(cvvDlg));
 onTap($('#cvvBack'), () => closeModal(cvvDlg));
