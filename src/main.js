@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { TITLE_FONTS, BODY_FONTS, loadFonts, registerCustomFont, customFonts } from './fonts.js';
 import './style.css';
 import { parseDecklist, countCards, csvToDecklist, looksLikeCsv } from './deck.js';
@@ -60,6 +61,21 @@ document.addEventListener('click', e => {
   const z = $('#zoomDlg'); $('#zoomImg').src = src; z.classList.remove('big'); openModal(z);
 });
 onTap($('#zoomX'), () => closeModal($('#zoomDlg')));
+// Android Back: close the top window, else go to the previous tab, else leave the app
+import('@capacitor/app').then(({ App }) => {
+  if (!Capacitor.isNativePlatform()) return;
+  App.addListener('backButton', () => {
+    const top = modalStack[modalStack.length - 1] || [...document.querySelectorAll('dialog[open]')].pop();
+    if (top?.open) { top.close(); return; }
+    if (document.querySelector('.zoom-dlg[open]')) return;
+    const prev = tabTrail.pop();
+    if (prev) { showTab(prev, { fromBack: true }); return; }
+    const cur = document.querySelector('.tab.active')?.id;
+    if (cur && cur !== 'tab-deck') { showTab('deck', { fromBack: true }); return; }
+    App.minimizeApp();
+  });
+}).catch(() => {});
+$('#zoomDlg').addEventListener('click', e => { if (e.target.classList.contains('zoom-wrap')) closeModal($('#zoomDlg')); });
 $('#zoomFit').addEventListener('click', () => { const z = $('#zoomDlg'); z.classList.toggle('big'); $('#zoomFit').textContent = z.classList.contains('big') ? 'Fit to screen' : 'Actual size'; });
 // close on finger-up so a tap never needs repeating
 function onTap(el, fn) {
@@ -164,7 +180,10 @@ async function thumbFor(item, fi) {
 
 // ---------- tabs ----------
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
-function showTab(t) {
+const tabTrail = [];   // tabs visited, for the Android Back button
+function showTab(t, { fromBack = false } = {}) {
+  const cur = document.querySelector('.tab.active')?.id?.replace('tab-', '');
+  if (!fromBack && cur && cur !== t) { tabTrail.push(cur); if (tabTrail.length > 30) tabTrail.shift(); }
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
   if (t === 'art') renderGrid();
@@ -936,10 +955,26 @@ $('#cvvSAll').addEventListener('click', () => {
     const keep = {}; for (const k of ['reminder', 'flavor']) if (k in x.patchStyle) keep[k] = x.patchStyle[k];
     x.patchStyle = Object.keys(keep).length ? keep : null;
   }
-  const n = cv.filter(x => x.mode === 'patch').length;
   invalidatePatches(); rebuildPatch(e, true);
-  cvStatus(`Your patch style is now used on all ${n} patched card(s). Press Process to redo them.`);
+  redoPatchedCards(e);
 });
+// redo every other Patch-text card now with the new style (no AI, no cost)
+let redoing = false;
+async function redoPatchedCards(skip) {
+  if (redoing) return; redoing = true;
+  const list = cv.filter(x => x !== skip && x.mode === 'patch' && x.card);
+  const say = t => { cvStatus(t); if ($('#cvView').open) { $('#cvvStatus').className = 'status'; $('#cvvStatus').textContent = t; } };
+  try {
+    let n = 0;
+    for (const x of list) {
+      say(`Applying your style to all patched cards: ${++n} of ${list.length}…`);
+      try { x.result = await cvOutput(x); x.err = null; } catch (err) { x.err = err.message; }
+      updateCvTile(x);
+    }
+    await cvSave();
+    say(list.length ? `Your style is now on all ${list.length + 1} patched cards.` : 'Your style is saved. No other cards are set to Patch text.');
+  } finally { redoing = false; }
+}
 $('#cvvSReset').addEventListener('click', () => { const e = cv[cvvIdx]; if (!e) return; e.patchStyle = null; e.patchText = null; syncPatchStyle(e); rebuildPatch(e, true); });
 // text edits
 [['#cvvTName', 'name', 'name'], ['#cvvTType', 'type', 'type_line'], ['#cvvTRules', 'rules', 'oracle_text'], ['#cvvTFlavor', 'flavor', 'flavor_text']].forEach(([id, k, sk]) =>
@@ -1743,6 +1778,7 @@ function syncScopeUI() {
   const ck = scopeKey(), own = ck && cardFrames[ck] && Object.keys(cardFrames[ck]).length;
   $('#fScope').value = fScope; $('#fScope').disabled = !ck;
   $('#fCardReset').hidden = !(fScope === 'card' && own);
+  $('#fCardAll').hidden = !own;
   $('#fScopeNote').textContent = !ck ? 'Check a decklist to give single cards their own settings.'
     : fScope === 'card' ? `Editing only ${previewItem().card.faces[fview.fi].name}.${own ? ' It has its own settings.' : ''}`
     : own ? 'This card has its own settings (switch to “Only this card” to change them).' : '';
@@ -1823,6 +1859,14 @@ $('#fImport').addEventListener('change', async e => {
 });
 $('#fReset').addEventListener('click', () => setFrame({}));
 $('#fScope').addEventListener('change', e => { fScope = e.target.value; syncFrameControls(); });
+$('#fCardAll').addEventListener('click', () => {
+  const ck = scopeKey(); if (!ck || !cardFrames[ck]) return;
+  if (!confirm('Use this card’s frame settings on every card?')) return;
+  frame = { ...frame, ...cardFrames[ck] };
+  delete cardFrames[ck];
+  fScope = 'all'; fillFontSelects(); syncFrameControls(); frameChanged();
+  $('#fScopeNote').textContent = 'Applied to all cards.';
+});
 $('#fCardReset').addEventListener('click', () => { const ck = scopeKey(); if (ck) delete cardFrames[ck]; syncFrameControls(); frameChanged(); });
 $('#fCard').addEventListener('change', e => { fview.i = +e.target.value; fview.fi = 0; syncFrameControls(); renderFramePreview(); });
 $('#fFlip').addEventListener('click', () => { fview.fi = fview.fi ? 0 : 1; syncFrameControls(); renderFramePreview(); });

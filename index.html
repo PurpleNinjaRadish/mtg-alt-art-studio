@@ -171,6 +171,7 @@
           <label class="lbl">Changes apply to
             <select id="fScope"><option value="all">All cards</option><option value="card">Only this card (this face)</option></select></label>
           <p id="fScopeNote" class="hint small"></p>
+          <button id="fCardAll" class="btn" hidden>Apply this card’s settings to all cards</button>
           <button id="fCardReset" class="btn ghost" hidden>Use the all-cards settings for this card</button>
         </div>
         <div class="frame-controls">
@@ -451,8 +452,8 @@
   </main>
 
   <dialog id="zoomDlg" class="zoom-dlg">
-    <div class="zoom-bar"><button id="zoomFit" class="btn ghost">Actual size</button><button id="zoomX" class="btn close-x" aria-label="Close">✕</button></div>
     <div class="zoom-wrap"><img id="zoomImg" alt="Full size" /></div>
+    <div class="zoom-bar"><button id="zoomFit" class="btn ghost">Actual size</button><button id="zoomX" class="btn primary" aria-label="Close">✕ Close</button></div>
   </dialog>
   <dialog id="viewer">
     <button id="vX" class="xbtn floating" aria-label="Close">✕</button>

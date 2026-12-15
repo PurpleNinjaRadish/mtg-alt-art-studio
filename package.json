@@ -19,6 +19,7 @@
     "vite": "^6.4.6"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.2",
     "@capacitor/browser": "^9.0.2",
     "@capacitor/core": "^9.1.1",
     "@capacitor/filesystem": "^9.0.0",
