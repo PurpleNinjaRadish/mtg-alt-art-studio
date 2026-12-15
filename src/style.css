@@ -215,3 +215,5 @@ body.adv-on .simple-only { display: none !important; }
 .find-grid img { width: 100%; aspect-ratio: 63/88; object-fit: cover; border-radius: 5px; cursor: pointer; border: 2px solid transparent; background: #222; }
 .find-grid img.sel { border-color: #e9c46a; }
 .find-pick img { width: 100%; max-width: 260px; border-radius: 8px; display: block; margin: 6px 0; }
+
+.dx-self { text-decoration: underline dotted rgba(127,127,127,.7); text-underline-offset: 3px; }

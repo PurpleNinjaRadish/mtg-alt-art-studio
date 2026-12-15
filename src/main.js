@@ -2,7 +2,7 @@ import { TITLE_FONTS, BODY_FONTS, loadFonts, registerCustomFont, customFonts } f
 import './style.css';
 import { parseDecklist, countCards, csvToDecklist, looksLikeCsv } from './deck.js';
 import { lookupDeck, fuzzyCard, exactCard, autocomplete } from './scryfall.js';
-import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, readRegion, identify, textMatch, textCompare, textExtras, fixPrompt, terminateOcr, compareOpts, stripReminder } from './convert.js';
+import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, readRegion, identify, textMatch, textCompare, textExtras, fixPrompt, terminateOcr, compareOpts, stripReminder, selfPattern } from './convert.js';
 import { MODELS, buildPrompt, detectServer, geminiOptions } from './gemini.js';
 import { estimate, spent, resetMonth, money, canBatch, priceFor } from './cost.js';
 import { submitBatch, checkJob, pendingJobs, jobs as batchJobs, cancelJob, clearFinished } from './batch.js';
@@ -677,18 +677,24 @@ let cvvIdx = -1, cvvShow = 'original', cvvCmp = 'orig';
 const cvvDlg = $('#cvView');
 $('#cvvCrop').innerHTML = Object.entries(ART_CROPS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
 
-function dispTokens(text, { soft = false } = {}) {
+let dispSelf = null;   // card whose own name counts the same as "this creature"
+function dispTokens(text, { soft = false, self = true } = {}) {
   const str = String(text || '');
   // reminder text = properly paired parentheses only (a stray "(" from a misread is ignored)
   const spans = [];
   if (compareOpts.ignoreReminder) for (const m of str.matchAll(/\([^()]*\)/g)) spans.push([m.index, m.index + m[0].length]);
   const inSpan = i => spans.some(([a2, b2]) => i >= a2 && i < b2);
+  const selfSpans = dispSelf && self ? [...str.matchAll(selfPattern(dispSelf))].map(m => [m.index, m.index + m[0].length]) : [];
+  const selfAt = i => selfSpans.find(([a2, b2]) => i >= a2 && i < b2);
   const out = [];
-  let lineNo = 0;
+  const seenSelf = new Set();
   for (const m of str.matchAll(/\n|[^\s]+/g)) {
-    if (m[0] === '\n') { out.push({ nl: true }); lineNo++; continue; }
+    if (m[0] === '\n') { out.push({ nl: true }); continue; }
     const t = m[0], ignored = soft || inSpan(m.index);
-    out.push({ t, k: ignored || t.includes('{') ? '' : t.toLowerCase().replace(/[^a-z0-9]/g, ''), soft: ignored });
+    const sp = selfAt(m.index);
+    let k = ignored || t.includes('{') ? '' : t.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (sp && !ignored) { k = seenSelf.has(sp) ? '' : 'selfref'; seenSelf.add(sp); }   // the whole phrase counts once
+    out.push({ t, k, soft: ignored, self: sp ? selfSpans.indexOf(sp) : -1 });
   }
   return out;
 }
@@ -704,7 +710,13 @@ function diffMark(a, b) {
     else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
   }
 }
-const renderTokens = (toks, cls) => toks.map(x => x.nl ? '\n' : x.soft ? `<span class="dx-soft">${esc(x.t)}</span>` : (x.k && !x.same ? `<span class="${cls}">${esc(x.t)}</span>` : esc(x.t))).join(' ').replace(/ \n /g, '\n');
+const renderTokens = (toks, cls) => {
+  // a self-reference phrase ("this creature" / "Ygra") is marked as a whole
+  const bad = new Set(toks.filter(x => x.self >= 0 && x.k && !x.same).map(x => x.self));
+  return toks.map(x => x.nl ? '\n' : x.soft ? `<span class="dx-soft">${esc(x.t)}</span>`
+    : x.self >= 0 ? (bad.has(x.self) ? `<span class="${cls}">${esc(x.t)}</span>` : `<span class="dx-self" title="Counts the same as the card's name / “this card”">${esc(x.t)}</span>`)
+    : (x.k && !x.same ? `<span class="${cls}">${esc(x.t)}</span>` : esc(x.t))).join(' ').replace(/ \n /g, '\n');
+};
 
 function scryfallBlocks(face) {
   const pt = face.power != null ? `${face.power}/${face.toughness}` : face.loyalty != null ? `Loyalty ${face.loyalty}` : face.defense != null ? `Defense ${face.defense}` : '';
@@ -738,15 +750,17 @@ async function renderCvView() {
   if (!readText) $('#cvvRead').innerHTML = '<em>Not read yet — tap Re-read text.</em>';
   if (!e.card) $('#cvvSf').innerHTML = '<em>Type the card name above to compare.</em>';
   if (readText && e.card) {
+    dispSelf = e.card;
     const blocks = scryfallBlocks(e.card.faces[0]);
-    const sfToks = blocks.map(([lab, v]) => ({ lab, toks: dispTokens(v, { soft: lab === 'Flavor' && compareOpts.ignoreFlavor }) }));
+    const sfToks = blocks.map(([lab, v]) => ({ lab, toks: dispTokens(v, { soft: lab === 'Flavor' && compareOpts.ignoreFlavor, self: lab !== 'Name' }) }));
     const secs = cvvCmp !== 'fixed' && e.ocr?.sections && e.ocrUse !== 'full'
       ? [['Name', e.ocr.sections.name], ['Type', e.ocr.sections.type], ['Rules text', e.ocr.sections.rules]].filter(([, v]) => v)
       : [['Read from the card', cvvCmp === 'fixed' ? readText : (e.ocr?.full ?? readText)]];
-    const rdSecs = secs.map(([lab, v]) => ({ lab, toks: dispTokens(String(v).trim()) }));
+    const rdSecs = secs.map(([lab, v]) => ({ lab, toks: dispTokens(String(v).trim(), { self: lab !== 'Name' }) }));
     diffMark(rdSecs.flatMap(b => b.toks), sfToks.flatMap(b => b.toks));
     $('#cvvRead').innerHTML = rdSecs.map(b => `<span class="lbl2">${b.lab}</span>${renderTokens(b.toks, 'dx-extra')}`).join('');
     $('#cvvSf').innerHTML = sfToks.map(b => `<span class="lbl2">${b.lab}${b.lab === 'Flavor' && compareOpts.ignoreFlavor ? ' — ignored' : ''}</span>${renderTokens(b.toks, 'dx-miss')}`).join('');
+    dispSelf = null;
   } else if (readText) $('#cvvRead').textContent = readText.trim();
   // picture
   const img = $('#cvvImg');
@@ -2063,6 +2077,19 @@ $('#testConn').addEventListener('click', async () => {
     }
   } catch (e) { st.textContent = 'Connection failed: ' + e.message; st.className = 'status err'; }
 });
+// ---------- new project ----------
+async function newProject() {
+  if (!confirm('Start a new project?\n\nThis clears your decklist, all card art and card images, the converted cards and the style reference.\n\nKept: settings, keys, frame and print presets, your fonts and your card back.')) return;
+  for (const k of await store.keys()) {
+    if (typeof k === 'string' && (k.startsWith('art:') || k.startsWith('print:') || k === 'cv-session' || k === 'styleRef')) await store.del(k);
+  }
+  for (const k of ['deck-v1', 'deckText', 'extras']) localStorage.removeItem(k);
+  settings.stylePrompt = ''; saveSettings();
+  location.reload();
+}
+$('#newProject').addEventListener('click', newProject);
+$('#newProject2').addEventListener('click', newProject);
+
 $('#clearArt').addEventListener('click', async () => {
   if (!confirm('Delete all generated art on this device? This cannot be undone.')) return;
   for (const d of deck) for (let fi = 0; fi < d.card.faces.length; fi++) await store.del(artKey(d.card, fi));

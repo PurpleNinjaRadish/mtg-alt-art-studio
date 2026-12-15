@@ -435,6 +435,24 @@ export async function identify(ocr) {
 
 const words = s => (s || '').toLowerCase().replace(/\{[^}]+\}/g, ' ').replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(w2 => w2.length >= 3 || /\d/.test(w2));
 
+// A card naming itself ("put two counters on Ygra") means the same as "this creature" /
+// "this card" — newer printings use the second form. Both become one placeholder word.
+const SELF_PHRASE = 'this (?:card|creature|permanent|artifact|enchantment|land|planeswalker|spell|aura|equipment|vehicle|battle|saga|class|case|room|siege|token|object)';
+const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export function selfPattern(card) {
+  const names = new Set();
+  for (const f of card?.faces || [card]) {
+    const n = String(f?.name || '').trim(); if (!n) continue;
+    names.add(n);
+    const short = n.split(',')[0].trim(); if (short.length >= 3 && short !== n) names.add(short);
+  }
+  const alts = [...names].sort((a, b) => b.length - a.length).map(reEsc);
+  return new RegExp(`\\b(?:${[...alts, SELF_PHRASE].join('|')})\\b`, 'gi');
+}
+export const selfNorm = (card, t) => String(t || '').replace(selfPattern(card), ' selfref ');
+// on the card side the name line must still count word by word, so keep the words and add the marker
+const selfMark = (card, t) => String(t || '').replace(selfPattern(card), m => (/^this /i.test(m) ? ' selfref ' : `${m} selfref `));
+
 // Share of the Scryfall words (rules text + type line + name) that the OCR found.
 export function textMatch(card, ocrText) { return textCompare(card, ocrText).score; }
 // Reminder text = the explanation in parentheses after a keyword, e.g. "(This creature can't be blocked…)".
@@ -445,7 +463,8 @@ export function textCompare(card, ocrText) {
   const rules = compareOpts.ignoreReminder ? stripReminder(face.oracle_text) : face.oracle_text;
   const flav = compareOpts.ignoreFlavor ? '' : (face.flavor_text || '');
   if (compareOpts.ignoreReminder) ocrText = stripReminder(ocrText);
-  const want = words(`${face.name} ${face.type_line} ${rules} ${flav}`);
+  const want = [...words(face.name), ...words(selfNorm(card, `${face.type_line} ${rules} ${flav}`))];
+  ocrText = selfMark(card, ocrText);
   if (!want.length) return { score: 1, missing: [] };
   const have = new Map();
   const missing = [];
@@ -469,8 +488,8 @@ export function textExtras(card, ocrText) {
   const face = card.faces[0];
   const rules = compareOpts.ignoreReminder ? stripReminder(face.oracle_text) : face.oracle_text;
   const flav = face.flavor_text || '';
-  const known = new Set(words(`${face.name} ${face.type_line} ${rules} ${flav} ${face.power ?? ''} ${face.toughness ?? ''} ${face.loyalty ?? ''}`));
-  const read = words(compareOpts.ignoreReminder ? stripReminder(ocrText) : ocrText).filter(w2 => /[a-z]/.test(w2) && w2.length >= 4 && !FRAME_WORDS.has(w2));
+  const known = new Set([...words(face.name), ...words(selfNorm(card, `${face.type_line} ${rules} ${flav} ${face.power ?? ''} ${face.toughness ?? ''} ${face.loyalty ?? ''}`)), 'selfref']);
+  const read = words(selfMark(card, compareOpts.ignoreReminder ? stripReminder(ocrText) : ocrText)).filter(w2 => /[a-z]/.test(w2) && w2.length >= 4 && !FRAME_WORDS.has(w2));
   return read.filter(w2 => !known.has(w2) && ![...known].some(k => k.length > 4 && editDistance1(k, w2)));
 }
 function editDistance1(a, b) {

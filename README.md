@@ -22,6 +22,8 @@ Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**
    - **Card images with bleed (ZIP):** one PNG per card, ready for Proxxied or a print shop.
    - **MPC Autofill order (ZIP):** `order.xml` plus your card images with ⅛ inch bleed. Unzip it, run the MPC Autofill desktop tool in that folder and pick the order. It uploads your images to MakePlayingCards, with no Google Drive needed.
 
+**New project:** the *New project* button (Deck tab, or ⚙ Settings) clears the decklist, art, card images, converted cards and style reference. Settings, keys, frame and print presets, fonts and card back are kept.
+
 **Simple and Advanced:** the app starts in Simple mode, with automatic settings and a few basic choices on every tab. Switch on **Advanced** (top right) to see every fine-tuning control.
 
 All rules text is typeset by the app from Scryfall data. The AI never writes text into the art, so cards don't come out with typos.
@@ -36,7 +38,7 @@ The **Convert** tab turns PDF pages or images of cards (from Gemini, MPCFill or 
 2. **Upscale:** each card is resized to 63×88 mm at 300 DPI with sharpening.
 3. **Read & match:** OCR runs on the device (Tesseract, bundled for offline use). Cards are matched on Scryfall by name, and the text-match score lists any words that differ. Unmatched names autocomplete from Scryfall.
 4. **Choose per card:**
-   - **Reading the card:** the app reads only the name bar, type line and text box (not the art, mana symbols or the copyright line), and drops words it isn't sure of. The compare view shows what it read under Name, Type and Rules text, next to Scryfall's text.
+   - **Reading the card:** the app reads only the name bar, type line and text box (not the art, mana symbols or the copyright line), and drops words it isn't sure of. The compare view shows what it read under Name, Type and Rules text, next to Scryfall's text. A card naming itself ("two counters on Ygra") counts the same as "this creature" / "this card", since newer printings word it that way.
    - **Patch text (keep original frame)** keeps the card image exactly as it is (border, frame, art, mana and set symbols, P/T) and replaces only the name, type line and rules text with Scryfall's exact text. By default each area is blanked out in the card's own color and the new text is set in crisp black (or white on dark boxes), as large as reads well, centered and wrapped around the P/T box, with Scryfall's mana symbols. *Fill the text box* makes it as big as fits; *Keep original texture* (Advanced) keeps the box's texture instead of blanking it. Patch text never switches a card to Rebuild. The app re-reads only the patched areas: a card that reads right gets **Patched N%**, one that needs a look gets **Patched — check**, and if no text box is found the original is kept and marked **Text box not found**. In the card's compare view you can see the detected areas and move their edges with sliders (or tap Auto-detect).
    - **Text to write:** edit the name, type line, rules and flavor text a card gets (mana as `{2}{G}`, `{T}`), turn reminder and flavor text on or off, or reset to Scryfall.
    - **Font, size and text box:** pick the name, type and rules fonts (including your uploaded fonts), sizes, line spacing, alignment and text color; rules text can shrink to fit or **fill the text box**. The box background can keep its original texture or be filled with the card's color or a color you pick.

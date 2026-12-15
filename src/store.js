@@ -23,3 +23,4 @@ export const get = k => tx('readonly', s => s.get(k));
 export const set = (k, v) => tx('readwrite', s => s.put(v, k));
 export const del = k => tx('readwrite', s => s.delete(k));
 export const clear = () => tx('readwrite', s => s.clear());
+export const keys = () => tx('readonly', s => s.getAllKeys());

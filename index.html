@@ -33,6 +33,7 @@
         <label class="file btn ghost">Upload .txt<input type="file" id="deckFile" accept=".txt,.dek,.csv,text/plain" hidden /></label>
         <label class="check"><input type="checkbox" id="includeSide" /> Include sideboard</label>
         <button id="checkDeck" class="btn primary">Check with Scryfall</button>
+          <button id="newProject" class="btn ghost danger" title="Clear the deck, art and converted cards to start over">New project</button>
       </div>
       <div id="deckStatus" class="status"></div>
       <div id="deckList" class="decklist"></div>
@@ -427,6 +428,7 @@
       </div>
       <div class="row">
         <button id="testConn" class="btn">Test connection</button>
+        <button id="newProject2" class="btn ghost danger">New project (clear everything)</button>
         <button id="clearArt" class="btn danger">Delete all generated art</button>
         <button id="clearCache" class="btn ghost">Clear Scryfall cache</button>
       </div>
