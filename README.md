@@ -22,6 +22,10 @@ Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**
    - **Card images with bleed (ZIP):** one PNG per card, ready for Proxxied or a print shop.
    - **MPC Autofill order (ZIP):** `order.xml` plus your card images with ⅛ inch bleed. Unzip it, run the MPC Autofill desktop tool in that folder and pick the order. It uploads your images to MakePlayingCards, with no Google Drive needed.
 
+**Frame extras:** type line above the text box or at the bottom of the card, no text box (text on the art), a tall left-side text box for Sagas and Classes, loyalty badges for planeswalker abilities (plus a Planeswalker preset), and sliders for mana-cost and rules-text symbol size. *Changes apply to: Only this card* (Frame tab, or *Tweak this card's frame* in a card's view) gives a single card face its own settings on top of the all-cards frame. Fonts include 24 open-license families, among them lookalikes for classic card text (Crimson Text, Spectral) and titles (Spectral SC, Goudy 1911); you can also upload your own font files.
+
+**Printing extras:** copies of a card use each of its art versions before repeating one (switch off for selected art only). *Cards to print* can be all, only double-faced or only single-faced cards. Backs can flip on the long or short edge, and a double-faced card can have its faces swapped for printing. Tap any preview to see it full size.
+
 **New project:** the *New project* button (Deck tab, or ⚙ Settings) clears the decklist, art, card images, converted cards and style reference. Settings, keys, frame and print presets, fonts and card back are kept.
 
 **Simple and Advanced:** the app starts in Simple mode, with automatic settings and a few basic choices on every tab. Switch on **Advanced** (top right) to see every fine-tuning control.

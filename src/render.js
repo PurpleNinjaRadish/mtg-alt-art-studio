@@ -185,6 +185,10 @@ export const DEFAULT_FRAME = {
   boxStyle: 'single',         // single | double | none
   boxPadding: 24,
   boxTexture: 'none',         // none | paper | grain
+  textBox: 'on',              // on | off (text straight on the art, with a soft shade)
+  typePosition: 'above',      // above the text box | bottom of the card
+  sideLayout: 'auto',         // auto = Sagas and Classes get a tall text box on the left | off
+  pwAbilities: true,          // planeswalkers: loyalty cost badges beside each ability
   // rules text
   bodyFont: 'EB Garamond',
   textColor: 'auto',
@@ -198,6 +202,7 @@ export const DEFAULT_FRAME = {
   flavorDivider: true,
   // mana & P/T
   manaSize: 44,
+  textSymbolScale: 1,         // size of symbols inside rules text
   symbolShadow: true,
   symbolSource: 'scryfall',
   statColor: '#16161a',
@@ -251,6 +256,12 @@ export const FRAME_PRESETS = {
   stainedglass: { label: 'Stained glass', values: {
     borderMode: 'card', borderWidth: 34, texture: 'grain', outline: 8, accent: '#1c1c1c', barStyle: 'gradient', barOpacity: 0.85,
     boxStyle: 'single', boxOpacity: 0.88, titleFont: 'Marcellus', bodyFont: 'Lora', boxRadius: 22, barRadius: 22 } },
+  planeswalker: { label: 'Planeswalker', values: {
+    layout: 'fullart', boxHeight: 58, boxOpacity: 0.86, boxRadius: 14, barStyle: 'gradient', barOpacity: 0.85,
+    titleFont: 'Cinzel', titleEffect: 'shadow', textSize: 34, pwAbilities: true, statColor: '#16161a' } },
+  saga: { label: 'Saga / Class (side box)', values: { sideLayout: 'auto', typePosition: 'bottom', boxOpacity: 0.9 } },
+  typebottom: { label: 'Type line at bottom', values: { typePosition: 'bottom' } },
+  textonart: { label: 'Text on art (no box)', values: { textBox: 'off', barOpacity: 0.55, textColor: '#f4f1ea', titleEffect: 'shadow' } },
   modern: { label: 'Modern clean', values: { accent: '#ffffff', barColor: '#111111', barOpacity: 0.6, boxColor: '#ffffff', boxOpacity: 0.82, boxRadius: 24, outline: 2, titleFont: 'Inter', bodyFont: 'Inter', textSize: 32, titleSize: 36 } },
 };
 
@@ -287,10 +298,10 @@ function tokenize(text, reminderItalic) {
 
 // wrap (optional): { y0, ls, ps, narrowY, narrowW } — lines whose bottom passes narrowY
 // (measured from the top of the text area) are limited to narrowW, e.g. beside a P/T box.
-function layoutText(ctx, tokens, maxW, size, family, weight, wrap = null) {
+function layoutText(ctx, tokens, maxW, size, family, weight, wrap = null, symScale = 1) {
   let top = wrap ? wrap.y0 : 0;
   const widthNow = () => (wrap && wrap.narrowY != null && top + size * wrap.ls > wrap.narrowY ? wrap.narrowW : maxW);
-  const symD = size * 0.86;
+  const symD = size * 0.86 * symScale;
   const font = it => `${it ? 'italic ' : ''}${weight} ${size}px "${family}"`;
   const lines = [[]];
   let x = 0;
@@ -301,7 +312,7 @@ function layoutText(ctx, tokens, maxW, size, family, weight, wrap = null) {
     if (tk.t === 'br') { lines.push({ br: true }); lines.push([]); x = 0; pendingSpace = false; if (wrap) top += size * wrap.ls + size * wrap.ps; continue; }
     if (tk.t === 'sp') { pendingSpace = true; continue; }
     let w;
-    if (tk.t === 'sym') w = symD + size * 0.04;
+    if (tk.t === 'sym') w = symD + size * 0.06;
     else w = tk.segs.reduce((acc, sg) => (ctx.font = font(sg.italic), acc + ctx.measureText(sg.v).width), 0);
     const add = (pendingSpace && x > 0 ? spaceW : 0) + w;
     let line = lines[lines.length - 1];
@@ -329,7 +340,7 @@ function drawLayout(ctx, layout, x, y, size, ink, ls, align, maxW, ps = 0.32) {
     const base = cy + size * 0.85;
     const ox0 = align === 'center' ? x + (maxW - l.width) / 2 : x;
     for (const tk of l) {
-      if (tk.t === 'sym') drawSymbol(ctx, tk.v, ox0 + tk.x + layout.symD / 2, base - size * 0.3, layout.symD);
+      if (tk.t === 'sym') drawSymbol(ctx, tk.v, ox0 + tk.x + layout.symD / 2, base - size * 0.32, layout.symD);
       else {
         let ox = ox0 + tk.x;
         for (const sg of tk.segs) {
@@ -365,11 +376,11 @@ export function fitRules(ctx, face, f, textW, maxH, reserve, opts = {}) {
   const useWrap = opts.narrowY != null;
   const mk = y0 => (useWrap ? { y0, ls: f.lineSpacing, ps, narrowY: opts.narrowY, narrowW: opts.narrowW } : null);
   const build = (size, y0) => {
-    const layout = layoutText(ctx, tokens, textW, size, f.bodyFont, bw, mk(y0));
+    const layout = layoutText(ctx, tokens, textW, size, f.bodyFont, bw, mk(y0), f.textSymbolScale || 1);
     let h = measureBlock(layout, size, f.lineSpacing, ps), flayout = null;
     if (flavor && size >= Math.min(25, f.textSize * 0.75)) {
       const fs = size * 0.92;
-      const fl = layoutText(ctx, flavor, textW, fs, f.bodyFont, bw, useWrap ? { ...mk(y0 + h + size * 0.7), } : null);
+      const fl = layoutText(ctx, flavor, textW, fs, f.bodyFont, bw, useWrap ? { ...mk(y0 + h + size * 0.7), } : null, f.textSymbolScale || 1);
       const fh = measureBlock(fl, fs, f.lineSpacing, ps) + size * 0.7;
       if (h + fh + reserve <= maxH - y0) { flayout = fl; h += fh; }
     }
@@ -388,7 +399,61 @@ export function fitRules(ctx, face, f, textW, maxH, reserve, opts = {}) {
   return { size, layout: r.layout, flayout: r.flayout, h: r.h, offset };
 }
 
+// ---- planeswalkers: each loyalty ability gets a cost badge on the left ----
+const PW_RE = /^([+−\-–]?(?:\d+|X)):\s*([\s\S]*)$/;
+export function isPlaneswalkerFace(face) { return /planeswalker/i.test(face.type_line || '') && String(face.oracle_text || '').split('\n').some(l => PW_RE.test(l.trim())); }
+export function fitPlaneswalker(ctx, face, f, textW, maxH, opts = {}) {
+  const bw = bodyWeight(f.bodyFont);
+  const strip = t => (f.showReminder ? t : t.replace(/\s*\([^()]*\)/g, ''));
+  const paras = String(face.oracle_text || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const m = l.match(PW_RE);
+    return m ? { cost: m[1].replace('-', '−').replace('–', '−'), text: strip(m[2]) } : { cost: null, text: strip(l) };
+  });
+  const build = size => {
+    const badge = Math.round(size * 2.1);
+    const items = paras.map(p => {
+      const w = p.cost ? textW - badge - size * 0.5 : textW;
+      const layout = layoutText(ctx, tokenize(p.text, f.reminderItalic), w, size, f.bodyFont, bw, null, f.textSymbolScale || 1);
+      const h = Math.max(measureBlock(layout, size, f.lineSpacing, f.paraSpacing), p.cost ? size * 1.5 : 0);
+      return { ...p, layout, h, w };
+    });
+    const gap = size * 0.55;
+    return { items, badge, gap, h: items.reduce((t, it) => t + it.h, 0) + gap * Math.max(0, items.length - 1) };
+  };
+  let size = Math.round(opts.maxSize || f.textSize), r;
+  for (; size >= 14; size--) { r = build(size); if (r.h <= maxH) break; }
+  return { pw: true, size, ...r, offset: Math.max(0, Math.floor((maxH - r.h) / 2)) * (opts.center ? 1 : 0) };
+}
+function drawPlaneswalker(ctx, fit, x, y, w, ink, accent, f) {
+  let cy = y;
+  fit.items.forEach((it, i) => {
+    if (it.cost) {
+      const bx = x, bh = fit.size * 1.45, bwid = fit.badge, by = cy + Math.min(it.h, fit.size * 1.6) / 2 - bh / 2;
+      const up = it.cost.startsWith('+'), down = it.cost.startsWith('−');
+      ctx.save(); ctx.beginPath();
+      const tip = bh * 0.28;
+      if (up) { ctx.moveTo(bx, by + tip); ctx.lineTo(bx + bwid / 2, by - tip * 0.2); ctx.lineTo(bx + bwid, by + tip); ctx.lineTo(bx + bwid, by + bh); ctx.lineTo(bx, by + bh); }
+      else if (down) { ctx.moveTo(bx, by); ctx.lineTo(bx + bwid, by); ctx.lineTo(bx + bwid, by + bh - tip); ctx.lineTo(bx + bwid / 2, by + bh + tip * 0.2); ctx.lineTo(bx, by + bh - tip); }
+      else { ctx.moveTo(bx, by); ctx.lineTo(bx + bwid, by); ctx.lineTo(bx + bwid, by + bh); ctx.lineTo(bx, by + bh); }
+      ctx.closePath(); ctx.fillStyle = f.statColor || '#16161a'; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = accent; ctx.stroke(); ctx.restore();
+      ctx.fillStyle = f.statTextColor || '#fbf7ec'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `${titleWeight(f.titleFont)} ${Math.round(fit.size * 0.95)}px "${f.titleFont}"`;
+      ctx.fillText(it.cost, bx + bwid / 2, by + bh / 2 + 2);
+      drawLayout(ctx, it.layout, x + fit.badge + fit.size * 0.5, cy, fit.size, ink, f.lineSpacing, 'left', it.w, f.paraSpacing);
+    } else drawLayout(ctx, it.layout, x, cy, fit.size, ink, f.lineSpacing, f.align, w, f.paraSpacing);
+    cy += it.h;
+    if (i < fit.items.length - 1) {
+      cy += fit.gap / 2;
+      ctx.save(); ctx.globalAlpha = 0.35; ctx.strokeStyle = ink; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x + w * 0.05, cy); ctx.lineTo(x + w * 0.95, cy); ctx.stroke(); ctx.restore();
+      cy += fit.gap / 2;
+    }
+  });
+}
+
 export function drawRules(ctx, fit, x, y, w, ink, accent, f) {
+  if (fit.pw) return drawPlaneswalker(ctx, fit, x, y, w, ink, accent, f);
   let cy = drawLayout(ctx, fit.layout, x, y, fit.size, ink, f.lineSpacing, f.align, w, f.paraSpacing);
   if (fit.flayout) {
     cy += fit.size * 0.25;
@@ -548,31 +613,55 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
   const pad = f.boxPadding, textW = pw - pad * 2;
 
   const tH = f.barHeight, ty = B + 14, tyH = Math.round(f.barHeight * 0.81);
-  let tpY, panelH, fit, tyY;
+  const tl = face.type_line || '';
+  const side = f.sideLayout !== 'off' && /\b(Saga|Class)\b/.test(tl) && !minimal;   // tall box on the left
+  const typeBottom = side || f.typePosition === 'bottom';
+  const noBox = f.textBox === 'off' && !minimal;
+  const pwFace = f.pwAbilities !== false && isPlaneswalkerFace(face);
+  const textInk = noBox && f.textColor === 'auto' ? '#f6f2e8' : ink;
+  const fitText = (w, h, reserve, opts = {}) => (pwFace ? fitPlaneswalker(ctx, face, f, w, h - reserve, { center: opts.center }) : fitRules(ctx, face, f, w, h, reserve, opts));
+  const statOnType = typeBottom && !!stat;          // P/T sits at the end of the type bar when that's at the bottom
+  const reserve = statOnType ? 0 : statReserve;
+  let tpY, panelH, fit, tyY, tpX = px, tpW = pw, artBox;
 
-  if (classic) {
+  if (side) {
+    tyY = bottom - tyH;
+    const top = ty + tH + 10, h = tyY - 10 - top;
+    tpW = Math.round(pw * 0.5); tpY = top; panelH = h;
+    if (classic) {
+      ctx.save(); rr(ctx, ax, ay, aw, ah, 18); ctx.fillStyle = f.bodyColor === 'auto' ? accent : f.bodyColor; ctx.fill();
+      if (f.bodyColor === 'auto') { ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill(); } ctx.restore();
+      artBox = [px + tpW + 10, top, pw - tpW - 10, h];
+      paintArt(...artBox, 8);
+      ctx.save(); rr(ctx, ...artBox, 8); ctx.lineWidth = Math.max(2, f.outline); ctx.strokeStyle = accent; ctx.stroke(); ctx.restore();
+    } else paintArt(ax, ay, aw, ah, 18);
+    fit = fitText(tpW - pad * 2, h - pad * 2, 0, { center: false });
+  } else if (classic) {
     ctx.save(); rr(ctx, ax, ay, aw, ah, 18);
     if (f.bodyColor === 'auto') { ctx.fillStyle = accent; ctx.fill(); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill(); }
     else { ctx.fillStyle = f.bodyColor; ctx.fill(); }
     ctx.restore();
     applyTexture(ctx, f.texture, f.textureStrength, () => rr(ctx, ax, ay, aw, ah, 18));
-    panelH = H * (Math.min(f.boxHeight, 40) / 100);
-    tpY = bottom - panelH;
-    tyY = tpY - tyH - 10;
-    const winY = ty + tH + 8, winH = tyY - 8 - winY;
+    panelH = H * (Math.min(f.boxHeight, pwFace ? 56 : 40) / 100);
+    if (typeBottom) { tyY = bottom - tyH; tpY = tyY - 10 - panelH; }
+    else { tpY = bottom - panelH; tyY = tpY - tyH - 10; }
+    const winY = ty + tH + 8, winH = (typeBottom ? tpY : tyY) - 8 - winY;
     paintArt(px, winY, pw, winH, 8);
     ctx.save(); rr(ctx, px, winY, pw, winH, 8); ctx.lineWidth = Math.max(2, f.outline); ctx.strokeStyle = accent; ctx.stroke(); ctx.restore();
-    fit = fitRules(ctx, face, f, textW, panelH - pad * 2, statReserve);
+    fit = fitText(textW, panelH - pad * 2, reserve);
   } else {
     paintArt(ax, ay, aw, ah, minimal ? 10 : 18);
-    fit = fitRules(ctx, face, f, textW, H * (f.boxHeight / 100) - pad * 2, statReserve);
-    panelH = Math.max(H * 0.2, fit.h + pad * 2 + statReserve);
-    tpY = bottom - panelH;
-    tyY = tpY - tyH - 10;
-    if (minimal) {
-      const g = ctx.createLinearGradient(0, tyY - 60, 0, H);
-      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.35, hexA(boxFill, f.boxOpacity)); g.addColorStop(1, hexA(boxFill, Math.min(1, f.boxOpacity + 0.25)));
-      ctx.save(); rr(ctx, ax, ay, aw, ah, 10); ctx.clip(); ctx.fillStyle = g; ctx.fillRect(ax, tyY - 60, aw, H);
+    const maxBox = H * (f.boxHeight / 100);
+    fit = fitText(textW, maxBox - pad * 2, reserve);
+    panelH = Math.max(H * 0.2, fit.h + pad * 2 + reserve);
+    if (typeBottom) { tyY = bottom - tyH; tpY = tyY - 10 - panelH; }
+    else { tpY = bottom - panelH; tyY = tpY - tyH - 10; }
+    if (minimal || noBox) {
+      const top = Math.min(tyY, tpY) - 60;
+      const g = ctx.createLinearGradient(0, top, 0, H);
+      const sc = minimal ? boxFill : '#000000', op = minimal ? f.boxOpacity : 0.62;
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.3, hexA(sc, op)); g.addColorStop(1, hexA(sc, Math.min(1, op + 0.25)));
+      ctx.save(); rr(ctx, ax, ay, aw, ah, 10); ctx.clip(); ctx.fillStyle = g; ctx.fillRect(ax, top, aw, H);
       const g2 = ctx.createLinearGradient(0, ay, 0, ay + 160);
       g2.addColorStop(0, 'rgba(0,0,0,.65)'); g2.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g2; ctx.fillRect(ax, ay, aw, 160); ctx.restore();
@@ -592,36 +681,43 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
   if (f.titleAlign === 'center') { ctx.textAlign = 'center'; titleText(ctx, f, name, px + 20 + nameArea / 2, ty + tH / 2 + 2, f.titleColor, f.titleEffect, accent); }
   else { ctx.textAlign = 'left'; titleText(ctx, f, name, px + 20, ty + tH / 2 + 2, f.titleColor, f.titleEffect, accent); }
 
+  // P/T or loyalty size (needed for the type bar when it sits there)
+  let sw = 0, sh = 62;
+  if (stat) { ctx.font = `${tw} 40px "${tFont}"`; sw = Math.max(120, ctx.measureText(stat).width + 44); }
+
   // type bar
   drawBar(ctx, f, px, tyY, pw, tyH, accent);
   const tline = f.titleCase === 'upper' ? face.type_line.toUpperCase() : face.type_line;
-  fitLine(ctx, tline, pw - 40, f.typeSize, yFont, yw);
+  fitLine(ctx, tline, pw - 40 - (statOnType ? sw : 0), f.typeSize, yFont, yw);
   ctx.textBaseline = 'middle';
-  if (f.titleAlign === 'center') { ctx.textAlign = 'center'; titleText(ctx, f, tline, px + pw / 2, tyY + tyH / 2 + 2, yColor, f.titleEffect === 'glow' ? 'glow' : f.titleEffect === 'none' ? 'none' : 'shadow', accent); }
-  else { ctx.textAlign = 'left'; titleText(ctx, f, tline, px + 20, tyY + tyH / 2 + 2, yColor, f.titleEffect === 'glow' ? 'glow' : f.titleEffect === 'none' ? 'none' : 'shadow', accent); }
+  const tEff = f.titleEffect === 'glow' ? 'glow' : f.titleEffect === 'none' ? 'none' : 'shadow';
+  if (f.titleAlign === 'center') { ctx.textAlign = 'center'; titleText(ctx, f, tline, px + (pw - (statOnType ? sw : 0)) / 2, tyY + tyH / 2 + 2, yColor, tEff, accent); }
+  else { ctx.textAlign = 'left'; titleText(ctx, f, tline, px + 20, tyY + tyH / 2 + 2, yColor, tEff, accent); }
   ctx.letterSpacing = '0px';
 
   // text box
-  if (!minimal) {
-    panel(ctx, px, tpY, pw, panelH, f.boxRadius, boxFill, f.boxOpacity, accent, f.boxStyle === 'none' ? 0 : f.outline);
-    applyTexture(ctx, f.boxTexture, 0.9, () => rr(ctx, px, tpY, pw, panelH, f.boxRadius));
+  if (!minimal && !noBox) {
+    panel(ctx, tpX, tpY, tpW, panelH, f.boxRadius, boxFill, f.boxOpacity, accent, f.boxStyle === 'none' ? 0 : f.outline);
+    applyTexture(ctx, f.boxTexture, 0.9, () => rr(ctx, tpX, tpY, tpW, panelH, f.boxRadius));
     if (f.boxStyle === 'double' && f.outline > 0) {
       const ins = Math.max(5, f.outline + 3);
-      ctx.save(); rr(ctx, px + ins, tpY + ins, pw - ins * 2, panelH - ins * 2, Math.max(0, f.boxRadius - ins));
+      ctx.save(); rr(ctx, tpX + ins, tpY + ins, tpW - ins * 2, panelH - ins * 2, Math.max(0, f.boxRadius - ins));
       ctx.lineWidth = Math.max(1, f.outline / 2); ctx.strokeStyle = accent; ctx.stroke(); ctx.restore();
     }
   }
-  const textTop = classic ? tpY + pad + Math.max(0, (panelH - pad * 2 - statReserve - fit.h) / 2) : tpY + pad;
-  shadowText(ctx, minimal);
-  drawRules(ctx, fit, px + pad, textTop, textW, ink, accent, f);
+  const tw2 = tpW - pad * 2;
+  const textTop = side ? tpY + pad
+    : classic ? tpY + pad + Math.max(0, (panelH - pad * 2 - reserve - fit.h) / 2) : tpY + pad;
+  shadowText(ctx, minimal || noBox);
+  drawRules(ctx, fit, tpX + pad, textTop, side ? tw2 : textW, textInk, accent, f);
   shadowText(ctx, false);
 
   // P/T or loyalty
   if (stat) {
-    ctx.font = `${tw} 40px "${tFont}"`;
-    const sw = Math.max(120, ctx.measureText(stat).width + 44), sh = 62;
-    const sx = px + pw - sw + 6, sy = bottom - sh + 22;
+    const sx = px + pw - sw + 6;
+    const sy = statOnType ? tyY + (tyH - sh) / 2 : bottom - sh + 22;
     panel(ctx, sx, sy, sw, sh, Math.min(14, f.boxRadius + 4), f.statColor, 1, accent, Math.max(2, f.outline));
+    ctx.font = `${tw} 40px "${tFont}"`;
     ctx.fillStyle = f.statTextColor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(stat, sx + sw / 2, sy + sh / 2 + 2);
   }

@@ -20,9 +20,11 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 
 // ---------- dialogs ----------
 // Open a dialog so it also closes with the phone's Back button/gesture, a tap outside it, or Esc.
+const modalStack = [];
+let ignorePop = false;
 function openModal(d) {
   if (d.open) return;
-  d.showModal();
+  d.showModal(); modalStack.push(d);
   try { history.pushState({ modal: d.id }, ''); } catch { /* ignore */ }
 }
 function closeModal(d) {
@@ -30,13 +32,35 @@ function closeModal(d) {
   d.close();
 }
 document.querySelectorAll('dialog').forEach(d => {
-  d.addEventListener('close', () => { if (history.state?.modal === d.id) history.back(); });
+  d.addEventListener('close', () => {
+    const i = modalStack.lastIndexOf(d); if (i >= 0) modalStack.splice(i, 1);
+    if (history.state?.modal === d.id) { ignorePop = true; history.back(); }
+  });
   // tap on the dark backdrop (outside the content) closes
   d.addEventListener('click', e => { if (e.target === d) closeModal(d); });
 });
+// the phone's Back gesture closes only the top window
 window.addEventListener('popstate', () => {
-  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  if (ignorePop) { ignorePop = false; return; }
+  const top = modalStack.pop() || [...document.querySelectorAll('dialog[open]')].pop();
+  if (top?.open) top.close();
 });
+
+// ---------- tap any card picture to see it full size ----------
+function zoomSrc(el) {
+  if (el.tagName === 'IMG') return el.currentSrc || el.src;
+  const svg = el.querySelector?.('svg');
+  if (svg) return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.outerHTML);
+  const m = getComputedStyle(el).backgroundImage.match(/url\(["']?(.*?)["']?\)/);
+  return m ? m[1] : null;
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('.zoomable'); if (!el) return;
+  const src = zoomSrc(el); if (!src) return;
+  const z = $('#zoomDlg'); $('#zoomImg').src = src; z.classList.remove('big'); openModal(z);
+});
+onTap($('#zoomX'), () => closeModal($('#zoomDlg')));
+$('#zoomFit').addEventListener('click', () => { const z = $('#zoomDlg'); z.classList.toggle('big'); $('#zoomFit').textContent = z.classList.contains('big') ? 'Fit to screen' : 'Actual size'; });
 // close on finger-up so a tap never needs repeating
 function onTap(el, fn) {
   let handled = false;
@@ -89,12 +113,17 @@ function serialized(fn) {
   renderChain = p.catch(() => {});
   return p;
 }
-async function getArt(key) {
+async function getArt(key, version = null) {
   const rec = await store.get(key);
   if (!rec || !rec.versions?.length) return { url: null, rec: null };
-  return { url: rec.versions[rec.cur ?? rec.versions.length - 1], rec };
+  const i = version == null ? (rec.cur ?? rec.versions.length - 1) : version % rec.versions.length;
+  return { url: rec.versions[i], rec };
 }
-function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92 } = {}) {
+// per-card frame tweaks: { "<card id>:<face>": { ...only the settings that differ } }
+let cardFrames = LS.get('frame-card-v1', {});
+const cardFrameKey = (card, fi) => `${card.oracle_id || card.id}:${fi}`;
+const frameFor = (item, fi) => ({ ...frame, ...(cardFrames[cardFrameKey(item.card, fi)] || {}) });
+function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92, version = null } = {}) {
   return serialized(async () => {
     await ensureFonts();
     const key = artKey(item.card, fi);
@@ -106,8 +135,10 @@ function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92 } = 
       if (im) cx.drawImage(im, 0, 0, W, H);
       stampProxy(canvas);
     } else {
-      const { url } = await getArt(key);
-      await renderFace(canvas, { face: item.card.faces[fi], card: item.card, art: url, faceIndex: fi, frame });
+      const { url } = await getArt(key, version);
+      const fr = frameFor(item, fi);
+      await loadFonts(fr.titleFont, fr.bodyFont, fr.typeFont);
+      await renderFace(canvas, { face: item.card.faces[fi], card: item.card, art: url, faceIndex: fi, frame: fr });
     }
     if (scale === 1) return canvas.toDataURL(type, q);
     const c = document.createElement('canvas');
@@ -1528,6 +1559,7 @@ async function refreshViewer() {
   const hasImport = fi === 0 && !!(await store.get(printKey(d.card)));
   $('#vPrintWrap').hidden = !hasImport;
   $('#vCheck').hidden = !(hasImport && d.printMode === 'image');
+  $('#vSwapWrap').hidden = !d.card.dfc; $('#vSwap').checked = !!d.swapFaces;
   if (hasImport) $('#vPrintMode').value = d.printMode === 'image' ? 'image' : 'frame';
   $('#viewerImg').src = await renderFaceURL(d, fi, { scale: 0.6 });
   const { rec } = await getArt(key);
@@ -1648,6 +1680,11 @@ async function checkCardImages(list) {
   cvStatus(`Checked ${added.length} card image(s) against Scryfall. Open a card to compare, then use Patch text to fix it and “Add to deck”.`);
   return true;
 }
+$('#vSwap').addEventListener('change', e => { const d = deck[viewer.i]; if (!d) return; d.swapFaces = e.target.checked; LS.set('deck-v1', deck); vMsg(e.target.checked ? 'This card will print with its faces swapped.' : 'Faces print in the normal order.'); });
+$('#vFrameEdit').addEventListener('click', () => {
+  fview.i = viewer.i; fview.fi = viewer.fi; fScope = 'card';
+  closeModal(dlg); showTab('frame');
+});
 $('#vCheck').addEventListener('click', async () => {
   const d = deck[viewer.i]; const url = d && await store.get(printKey(d.card)); if (!url) return;
   closeModal(dlg); await checkCardImages([{ name: d.card.name, url }]);
@@ -1694,37 +1731,60 @@ function showVal(el) {
   v.textContent = ['boxOpacity', 'barOpacity', 'textureStrength'].includes(el.dataset.k) ? `${Math.round(n * 100)}%`
     : ['artZoom', 'artY', 'artX', 'boxHeight'].includes(el.dataset.k) ? `${n}%` : String(n);
 }
+// "Only this card": edits go to that card face's own profile instead of the all-cards frame
+let fScope = 'all';
+const scopeKey = () => { const it = previewItem(); return it.key === 'sample' ? null : cardFrameKey(it.card, fview.fi); };
+const effFrame = () => (fScope === 'card' && scopeKey() ? { ...frame, ...(cardFrames[scopeKey()] || {}) } : frame);
+function setFrameValue(k, v) {
+  if (fScope === 'card' && scopeKey()) { const ck = scopeKey(); cardFrames[ck] = { ...(cardFrames[ck] || {}), [k]: v }; }
+  else frame[k] = v;
+}
+function syncScopeUI() {
+  const ck = scopeKey(), own = ck && cardFrames[ck] && Object.keys(cardFrames[ck]).length;
+  $('#fScope').value = fScope; $('#fScope').disabled = !ck;
+  $('#fCardReset').hidden = !(fScope === 'card' && own);
+  $('#fScopeNote').textContent = !ck ? 'Check a decklist to give single cards their own settings.'
+    : fScope === 'card' ? `Editing only ${previewItem().card.faces[fview.fi].name}.${own ? ' It has its own settings.' : ''}`
+    : own ? 'This card has its own settings (switch to “Only this card” to change them).' : '';
+}
 function syncFrameControls() {
+  const fr = effFrame();
+  syncScopeUI();
   document.querySelectorAll('#tab-frame [data-k]').forEach(el => {
-    const k = el.dataset.k, v = frame[k];
+    const k = el.dataset.k, v = fr[k];
     if (el.type === 'checkbox') el.checked = !!v;
     else if (el.type === 'color') el.value = (v === 'auto' || v === 'same') ? (AUTO_DEFAULTS[k] || '#888888') : v;
     else el.value = String(v);
     if (el.type === 'range') showVal(el);
   });
   document.querySelectorAll('#tab-frame [data-auto]').forEach(el => {
-    el.checked = frame[el.dataset.auto] === (el.dataset.autoValue || 'auto');
+    el.checked = fr[el.dataset.auto] === (el.dataset.autoValue || 'auto');
     el.closest('.autoc').querySelector('input[type=color]').disabled = el.checked;
   });
 }
 let frameTimer;
 function frameChanged() {
-  LS.set('frame-v1', frame);
+  LS.set('frame-v1', frame); LS.set('frame-card-v1', cardFrames);
   frameVer++;
   clearTimeout(frameTimer);
   frameTimer = setTimeout(renderFramePreview, 90);
 }
-function setFrame(values) { frame = { ...DEFAULT_FRAME, ...values }; fillFontSelects(); syncFrameControls(); frameChanged(); }
+function setFrame(values) {
+  if (fScope === 'card' && scopeKey()) cardFrames[scopeKey()] = { ...DEFAULT_FRAME, ...values };
+  else frame = { ...DEFAULT_FRAME, ...values };
+  fillFontSelects(); syncFrameControls(); frameChanged();
+}
 document.querySelectorAll('#tab-frame [data-k]').forEach(el => el.addEventListener('input', () => {
   const k = el.dataset.k;
-  frame[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
+  setFrameValue(k, el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value);
+  syncScopeUI();
   if (el.type === 'range') showVal(el);
   frameChanged();
 }));
 document.querySelectorAll('#tab-frame [data-auto]').forEach(el => el.addEventListener('change', () => {
   const k = el.dataset.auto;
   const color = el.closest('.autoc').querySelector('input[type=color]');
-  frame[k] = el.checked ? (el.dataset.autoValue || 'auto') : color.value;
+  setFrameValue(k, el.checked ? (el.dataset.autoValue || 'auto') : color.value);
   color.disabled = el.checked;
   frameChanged();
 }));
@@ -1743,7 +1803,7 @@ $('#fSave').addEventListener('click', () => {
   const name = (prompt('Name this preset:', 'My frame') || '').trim().slice(0, 40);
   if (!name) return;
   if (userPresets[name] && !confirm(`Replace your preset “${name}”?`)) return;
-  userPresets[name] = { ...frame }; LS.set('frame-user-presets', userPresets); renderPresetButtons();
+  userPresets[name] = { ...effFrame() }; LS.set('frame-user-presets', userPresets); renderPresetButtons();
 });
 $('#fExport').addEventListener('click', async () => {
   const data = { app: 'mtg-alt-art-studio', kind: 'frame-presets', current: frame, presets: userPresets };
@@ -1762,8 +1822,10 @@ $('#fImport').addEventListener('change', async e => {
   } catch (err) { alert('That file isn’t a frame preset export: ' + err.message); }
 });
 $('#fReset').addEventListener('click', () => setFrame({}));
-$('#fCard').addEventListener('change', e => { fview.i = +e.target.value; fview.fi = 0; renderFramePreview(); });
-$('#fFlip').addEventListener('click', () => { fview.fi = fview.fi ? 0 : 1; renderFramePreview(); });
+$('#fScope').addEventListener('change', e => { fScope = e.target.value; syncFrameControls(); });
+$('#fCardReset').addEventListener('click', () => { const ck = scopeKey(); if (ck) delete cardFrames[ck]; syncFrameControls(); frameChanged(); });
+$('#fCard').addEventListener('change', e => { fview.i = +e.target.value; fview.fi = 0; syncFrameControls(); renderFramePreview(); });
+$('#fFlip').addEventListener('click', () => { fview.fi = fview.fi ? 0 : 1; syncFrameControls(); renderFramePreview(); });
 
 // Build a preset from a card image's border and colours, apply it, and save it.
 async function matchAndSave(sourceCanvas, defaultName) {
@@ -1860,12 +1922,12 @@ function renderPrintUI() {
     (mine.length ? `<optgroup label="My presets">${mine.map(k => `<option>${esc(k)}</option>`).join('')}</optgroup>` : '');
   $('#pPreset').value = cur || '';
   $('#pDelete').disabled = !cur || !(cur in userPrintPresets);
-  document.querySelectorAll('[data-p]').forEach(el => { const v = P[el.dataset.p]; el.value = v ?? ''; });
+  document.querySelectorAll('[data-p]').forEach(el => { const v = P[el.dataset.p] ?? PRINT_BASE[el.dataset.p]; if (el.type === 'checkbox') el.checked = v !== false; else el.value = v ?? ''; });
   document.querySelectorAll('.p-custom').forEach(el => (el.hidden = P.page !== 'custom'));
   $('#pBackMode').value = P.duplex === false ? 'none' : P.backMode;
   const L = printLayout(P), pg = pageSize(P);
   $('#pPreview').innerHTML = previewSVG(P);
-  const n = deck.reduce((t, d) => t + d.entry.qty, 0);
+  const n = deck.filter(d => (P.which === 'dfc' ? d.card.dfc : P.which === 'single' ? !d.card.dfc : true)).reduce((t, d) => t + d.entry.qty, 0);
   $('#pSummary').textContent = `${(PAGES_LABEL[P.page] || 'Custom')} ${P.orientation}, ${Math.round(pg.w)}×${Math.round(pg.h)} mm · ${L.cols}×${L.rows} = ${L.per} cards per page` +
     (P.bleed ? ` · ${P.bleed} mm bleed` : '') + (P.gap ? ` · ${P.gap} mm gaps` : '') + (n ? ` · your deck: ${n} cards on ${Math.ceil(n / L.per)} page(s)` : '');
 }
@@ -1873,7 +1935,7 @@ const PAGES_LABEL = { letter: 'US Letter', a4: 'A4', legal: 'US Legal', tabloid:
 function printChanged() { settings.print = { ...P }; saveSettings(); renderPrintUI(); }
 document.querySelectorAll('[data-p]').forEach(el => el.addEventListener('change', () => {
   const k = el.dataset.p, num = el.type === 'number' || ['cols', 'rows'].includes(k);
-  P[k] = num ? (el.value === '' ? PRINT_BASE[k] : +el.value) : el.value;
+  P[k] = el.type === 'checkbox' ? el.checked : num ? (el.value === '' ? PRINT_BASE[k] : +el.value) : el.value;
   printChanged();
 }));
 $('#pPreset').addEventListener('change', e => { const pr = allPrintPresets()[e.target.value]; if (pr) { P = { ...PRINT_BASE, ...pr }; printChanged(); } });
@@ -1913,23 +1975,40 @@ $('#backFile').addEventListener('change', async e => {
 $('#backClear').addEventListener('click', async () => { backImage = null; await store.del('backImage'); showBack(); });
 
 // every printed copy of every card: [{ d, front, back }] (images at 300 DPI, no bleed)
+// every printed copy of every card: [{ d, front, back }] (images at 300 DPI, no bleed)
+// Copies of a card with several art versions use each version before repeating one,
+// unless "selected art only" is on. Double-faced cards can have their faces swapped.
 async function deckSlots(st, limit = 0) {
-  const fronts = new Map(), backs = new Map();
+  const imgs = new Map();
   const wantBack = P.duplex !== false;
   const cardBack = wantBack && P.backMode === 'all' ? await renderBackURL() : null;
+  const which = P.which || 'all';
   const slots = [];
-  for (const d of deck) for (let n = 0; n < d.entry.qty; n++) slots.push(d);
+  for (const d of deck) {
+    if (which === 'dfc' && !d.card.dfc) continue;
+    if (which === 'single' && d.card.dfc) continue;
+    for (let n = 0; n < d.entry.qty; n++) slots.push({ d, n });
+  }
   const use = limit ? slots.slice(0, limit) : slots;
+  const face = async (d, fi, n, k) => {
+    let version = null;
+    if (P.varyArt !== false && !usesImage(d, fi)) {
+      const rec = await store.get(artKey(d.card, fi));
+      const cnt = rec?.versions?.length || 0;
+      if (cnt > 1) version = ((rec.cur ?? cnt - 1) + n) % cnt;
+    }
+    const id = `${d.key}|${fi}|${version}`;
+    if (!imgs.has(id)) { st.textContent = `Rendering ${k} of ${use.length}: ${d.card.name}`; imgs.set(id, await renderFaceURL(d, fi, { type: 'image/png', version })); }
+    return imgs.get(id);
+  };
   const out = [];
   let k = 0;
-  for (const d of use) {
+  for (const { d, n } of use) {
     k++;
-    if (!fronts.has(d.key)) {
-      st.textContent = `Rendering ${k} of ${use.length}: ${d.card.name}`;
-      fronts.set(d.key, await renderFaceURL(d, 0, { type: 'image/png' }));
-      if (d.card.dfc) backs.set(d.key, await renderFaceURL(d, 1, { type: 'image/png' }));
-    }
-    out.push({ d, front: fronts.get(d.key), back: wantBack ? (backs.get(d.key) || cardBack) : null, dfcBack: backs.get(d.key) || null, cardBack });
+    const fFront = d.card.dfc && d.swapFaces ? 1 : 0, fBack = 1 - fFront;
+    const front = await face(d, fFront, n, k);
+    const dfcBack = d.card.dfc ? await face(d, fBack, n, k) : null;
+    out.push({ d, front, back: wantBack ? (dfcBack || cardBack) : null, dfcBack, cardBack, frontFace: fFront, backFace: fBack });
   }
   return out;
 }
@@ -1946,7 +2025,19 @@ async function makePdf(limit) {
     const bled = new Map();
     const bleedOf = async url => { if (!url) return null; if (!bled.has(url)) bled.set(url, await addBleed(url, P, q).then(u => (P.bleed ? u : toFmt(u, q)))); return bled.get(url); };
     const out = [];
-    for (const sl of raw) out.push({ front: await bleedOf(sl.front), back: await bleedOf(sl.back) });
+    // short-edge duplex: backs are turned upside down so they land the right way up
+    const turned = new Map();
+    const turn = async url => {
+      if (!url || P.flip !== 'short') return url;
+      if (!turned.has(url)) {
+        const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+        const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+        const x = c.getContext('2d'); x.translate(c.width, c.height); x.rotate(Math.PI); x.drawImage(im, 0, 0);
+        turned.set(url, c.toDataURL('image/png'));
+      }
+      return turned.get(url);
+    };
+    for (const sl of raw) out.push({ front: await bleedOf(sl.front), back: await bleedOf(await turn(sl.back)) });
     st.textContent = 'Assembling PDF…';
     await new Promise(r => setTimeout(r, 30));
     const { doc, sheets } = buildPdf(out, P, { onProgress: m => (st.textContent = m) });
@@ -1954,7 +2045,7 @@ async function makePdf(limit) {
     const saved = await saveBlob(blob, limit ? 'alt-art-test-sheet.pdf' : 'alt-art-deck.pdf');
     refreshExportUI();
     const hasBacks = out.some(o => o.back);
-    st.textContent = `Saved to ${saved.where}. PDF: ${out.length} cards on ${sheets} sheet(s)${hasBacks ? ' with back pages' : ''}. Print at 100% / Actual size${hasBacks ? ', two-sided, flip on long edge' : ''}.` +
+    st.textContent = `Saved to ${saved.where}. PDF: ${out.length} cards on ${sheets} sheet(s)${hasBacks ? ' with back pages' : ''}. Print at 100% / Actual size${hasBacks ? `, two-sided, flip on ${P.flip === 'short' ? 'short' : 'long'} edge` : ''}.` +
       (done < total ? ` Note: ${total - done} face(s) had no art yet and printed with a placeholder.` : '');
   } catch (e) {
     st.textContent = 'PDF failed: ' + e.message; st.className = 'status err';
@@ -1976,18 +2067,21 @@ async function exportBleedZip() {
   try {
     const raw = await deckSlots(st);
     const { default: JSZip } = await import('jszip');
-    const zip = new JSZip(), seen = new Set();
+    const zip = new JSZip(), seen = new Set(), names = new Set();
+    const put = async (url, name) => {
+      if (seen.has(url)) return; seen.add(url);
+      let nm = fileSafe(name), n = 2; while (names.has(nm)) nm = `${fileSafe(name)} ${n++}`; names.add(nm);
+      zip.file(`${nm}.png`, await dataToBlob(await addBleed(url, P, { type: 'image/png' })));
+    };
     for (const sl of raw) {
-      if (seen.has(sl.d.key)) continue; seen.add(sl.d.key);
       st.textContent = `Adding ${sl.d.card.name}…`;
-      const nm = fileSafe(sl.d.card.faces[0].name);
-      zip.file(`${nm}.png`, await dataToBlob(await addBleed(sl.front, P, { type: 'image/png' })));
-      if (sl.dfcBack) zip.file(`${fileSafe(sl.d.card.faces[1].name)}.png`, await dataToBlob(await addBleed(sl.dfcBack, P, { type: 'image/png' })));
+      await put(sl.front, sl.d.card.faces[sl.frontFace].name);
+      if (sl.dfcBack) await put(sl.dfcBack, sl.d.card.faces[sl.backFace].name);
     }
     if (raw[0]?.cardBack) zip.file('card back.png', await dataToBlob(await addBleed(raw[0].cardBack, P, { type: 'image/png' })));
     const blob = await zip.generateAsync({ type: 'blob' });
     const saved = await saveBlob(blob, 'alt-art-cards-bleed.zip'); refreshExportUI();
-    st.textContent = `Saved ${seen.size} card image(s)${P.bleed ? ` with ${P.bleed} mm bleed` : ' (no bleed — set one in Advanced)'} to ${saved.where}.`;
+    st.textContent = `Saved ${names.size} card image(s)${P.bleed ? ` with ${P.bleed} mm bleed` : ' (no bleed — set one in Advanced)'} to ${saved.where}.`;
   } catch (e) { st.textContent = 'Export failed: ' + e.message; st.className = 'status err'; }
 }
 
@@ -2012,9 +2106,10 @@ async function exportMpcOrder() {
     for (let i = 0; i < raw.length; i++) {
       const sl = raw[i];
       st.textContent = `Preparing ${i + 1} of ${raw.length}: ${sl.d.card.name}`;
-      const fp = await addImg(sl.front, sl.d.card.faces[0].name);
-      if (!fronts.has(fp)) fronts.set(fp, { name: sl.d.card.faces[0].name, slots: [] }); fronts.get(fp).slots.push(i);
-      if (sl.dfcBack) { const bp = await addImg(sl.dfcBack, sl.d.card.faces[1].name); if (!backs.has(bp)) backs.set(bp, { name: sl.d.card.faces[1].name, slots: [] }); backs.get(bp).slots.push(i); }
+      const fn = sl.d.card.faces[sl.frontFace].name, bn = sl.d.card.faces[sl.backFace]?.name;
+      const fp = await addImg(sl.front, fn);
+      if (!fronts.has(fp)) fronts.set(fp, { name: fn, slots: [] }); fronts.get(fp).slots.push(i);
+      if (sl.dfcBack) { const bp = await addImg(sl.dfcBack, bn); if (!backs.has(bp)) backs.set(bp, { name: bn, slots: [] }); backs.get(bp).slots.push(i); }
     }
     const cardBackPath = raw[0].cardBack ? await addImg(raw[0].cardBack, 'card back') : (await addImg(await renderBackURL(), 'card back'));
     const x = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

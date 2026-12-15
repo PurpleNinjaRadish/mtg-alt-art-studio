@@ -19,7 +19,8 @@ export const PRINT_BASE = {
   bleed: 0, bleedType: 'mirror',             // mm per side · mirror | extend | black
   gap: 0,
   marks: 'corners', guideColor: '#000000', guideWidth: 0.2,  // corners | lines | none
-  duplex: true, backMode: 'all', offX: 0, offY: 0,
+  duplex: true, backMode: 'all', offX: 0, offY: 0, flip: 'long',  // long | short edge duplex
+  which: 'all', varyArt: true,                // which cards: all | dfc | single · use every art version
   quality: 'high',                           // high = JPEG 92 % · max = PNG
 };
 
@@ -129,7 +130,8 @@ export function buildPdf(slots, P, { onProgress = () => {} } = {}) {
       chunk.forEach((slot, i) => {
         if (!slot.back) return;
         const c = L.cells[i];
-        const m = L.cells.find(o => o.r === c.r && o.c === L.cols - 1 - c.c); // mirror columns for long-edge flip
+        const m = P.flip === 'short' ? L.cells.find(o => o.c === c.c && o.r === L.rows - 1 - c.r)   // short edge: mirror rows
+          : L.cells.find(o => o.r === c.r && o.c === L.cols - 1 - c.c);                              // long edge: mirror columns
         doc.addImage(slot.back, fmt, m.x + (+P.offX || 0), m.y + (+P.offY || 0), m.w, m.h, undefined, 'FAST');
       });
       onProgress(`Sheet ${s + 1} of ${sheets}: backs`);
