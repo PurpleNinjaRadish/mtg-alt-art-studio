@@ -251,7 +251,10 @@ const bestMode = e => !e.card ? 'original' : (e.score ?? 0) >= 0.95 ? 'original'
 function autoMode(e) { if (e.modeUser) return; const m = bestMode(e); if (m !== e.mode) { e.mode = m; e.result = null; } }
 function scoreCv(e) {
   if (!e.card || !e.ocr) { e.score = null; e.missing = []; return; }
-  const r = textCompare(e.card, `${e.ocr.top}\n${e.ocr.text}`); e.score = r.score; e.missing = r.missing.slice(0, 30);
+  // the text-areas-only reading is shown when it's at least about as good as the whole-card one
+  let r = textCompare(e.card, `${e.ocr.top}\n${e.ocr.text}`); e.ocrUse = 'text';
+  if (e.ocr.sections && e.ocr.full) { const f = textCompare(e.card, `${e.ocr.top}\n${e.ocr.full}`); if (f.score > r.score + 0.03) { r = f; e.ocrUse = 'full'; } }
+  e.score = r.score; e.missing = r.missing.slice(0, 30);
 }
 
 $('#cvFiles').addEventListener('change', e => {
@@ -737,9 +740,12 @@ async function renderCvView() {
   if (readText && e.card) {
     const blocks = scryfallBlocks(e.card.faces[0]);
     const sfToks = blocks.map(([lab, v]) => ({ lab, toks: dispTokens(v, { soft: lab === 'Flavor' && compareOpts.ignoreFlavor }) }));
-    const rd = dispTokens(readText.trim());
-    diffMark(rd, sfToks.flatMap(b => b.toks));
-    $('#cvvRead').innerHTML = renderTokens(rd, 'dx-extra');
+    const secs = cvvCmp !== 'fixed' && e.ocr?.sections && e.ocrUse !== 'full'
+      ? [['Name', e.ocr.sections.name], ['Type', e.ocr.sections.type], ['Rules text', e.ocr.sections.rules]].filter(([, v]) => v)
+      : [['Read from the card', cvvCmp === 'fixed' ? readText : (e.ocr?.full ?? readText)]];
+    const rdSecs = secs.map(([lab, v]) => ({ lab, toks: dispTokens(String(v).trim()) }));
+    diffMark(rdSecs.flatMap(b => b.toks), sfToks.flatMap(b => b.toks));
+    $('#cvvRead').innerHTML = rdSecs.map(b => `<span class="lbl2">${b.lab}</span>${renderTokens(b.toks, 'dx-extra')}`).join('');
     $('#cvvSf').innerHTML = sfToks.map(b => `<span class="lbl2">${b.lab}${b.lab === 'Flavor' && compareOpts.ignoreFlavor ? ' — ignored' : ''}</span>${renderTokens(b.toks, 'dx-miss')}`).join('');
   } else if (readText) $('#cvvRead').textContent = readText.trim();
   // picture

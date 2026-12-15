@@ -114,7 +114,7 @@ export function measureRegions(canvas, { hasStat = false, override = null } = {}
       pt = { x: best.s - 8, y: y - 8, w: Math.max(best.e, xR) - best.s + 20, h: Math.min(H - (y - 8), bottom - y + 8) };
     }
     // no outline found: keep a typical P/T corner clear anyway
-    if (!pt) pt = { x: box.x + box.w - 150, y: box.y + box.h - 66, w: 160, h: 90 };
+    if (!pt) pt = { x: box.x + box.w - 150, y: box.y + box.h - 66, w: 160, h: 90, guess: true };
   }
 
   // background noise levels so the repaint isn't flatter than the card

@@ -4,6 +4,7 @@
 import Pica from 'pica';
 import { W, H } from './render.js';
 import { fuzzyCard } from './scryfall.js';
+import { measureRegions } from './patch.js';
 
 const CARD_ASPECT = 63 / 88;
 let pica;
@@ -321,36 +322,105 @@ export function readCard(cardCanvas) {
   clearTimeout(idleTimer);
   return exclusive(async () => { reading++; try { return await readCardInner(cardCanvas); } finally { reading--; } });
 }
+// ---- keeping only real card text ----
+// Words the reader isn't sure of, lines that are mostly symbols (art, mana symbols, set
+// icons read as letters) and the collector / copyright line are dropped.
+const WORDISH = /^[("'“‘[]?([A-Za-z][A-Za-z'’\-]*|[+\-−]?\d+(\/[+\-−]?\d+)?|[XYZ]|\{[^}]+\})[)"'”’\].,:;!?—–-]*$/;
+const FOOTER = /wizards of the coast|™|©|\billus\b|\b(19|20)\d\d\b.*(wizards|coast)|^\s*\d{1,4}\s*\/\s*\d{1,4}\s*[A-Z]?\s*$|\b[A-Z]{2,4}\s*[•·.]\s*EN\b|\bEN\b\s*[•·]|playtest proxy|not for sale/i;
+function keepLines(lines) {
+  const out = [];
+  for (const ln of lines) {
+    // lone punctuation (| ' : etc.) is just dropped, it doesn't count against the line
+    const ws = ln.words.filter(w2 => /[A-Za-z0-9{}]/.test(w2.text) || /^[—–]$/.test(w2.text));
+    if (!ws.length) continue;
+    const text = ws.map(w2 => w2.text).join(' ');
+    if (FOOTER.test(text)) continue;
+    const good = ws.filter(w2 => /^[—–]$/.test(w2.text) || (WORDISH.test(w2.text) && w2.conf >= 45));
+    const letters = good.reduce((n, w2) => n + w2.text.replace(/[^A-Za-z]/g, '').length, 0);
+    const conf = ws.reduce((n, w2) => n + w2.conf, 0) / ws.length;
+    // mostly junk, or nothing real in it → drop the whole line
+    if (good.length / ws.length < 0.6 || conf < 50 || letters < 3) continue;
+    // inside a good line, drop single unsure junk tokens
+    out.push(ws.filter(w2 => (w2.conf >= 35 || WORDISH.test(w2.text)) && (/[A-Za-z0-9]/.test(w2.text) || /^[—–\-:"“”]$/.test(w2.text))).map(w2 => w2.text).join(' '));
+  }
+  return out;
+}
+function linesOf(data) {
+  const lines = [];
+  lines.text = data.text || '';
+  for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || [])
+    lines.push({ words: (l.words || []).map(w2 => ({ text: w2.text, conf: w2.confidence })) });
+  if (!lines.length && data.text) for (const t of data.text.split('\n')) lines.push({ words: t.split(/\s+/).filter(Boolean).map(x => ({ text: x, conf: 70 })) });
+  return lines;
+}
+async function readLines(w, canvas, psm, scale = 1.6) {
+  if (psm == null) return linesOf((await w.recognize(ocrPrep(canvas, scale), {}, { text: true, blocks: true })).data);
+  await w.setParameters({ tessedit_pageseg_mode: String(psm) });
+  try { return linesOf((await w.recognize(ocrPrep(canvas, scale), {}, { text: true, blocks: true })).data); }
+  finally { await w.setParameters({ tessedit_pageseg_mode: '6' }); }
+}
+function cropOf(src, r, mask) {
+  const c = canvasOf(r.w, r.h), x = c.getContext('2d');
+  x.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+  if (mask) { x.fillStyle = mask.color; x.fillRect(mask.x - r.x, mask.y - r.y, mask.w, mask.h); }
+  return c;
+}
+
 async function readCardInner(cardCanvas) {
   const w = await ocrWorker();
-  const prepped = ocrPrep(cardCanvas);
-  let { data } = await w.recognize(prepped);
+  // 1) whole card (backup, and for cards whose layout isn't found)
+  const letters = t => (t || '').replace(/[^A-Za-z]/g, '').length;
+  let full = await readLines(w, cardCanvas, null);
+  let rawAll = full.text;
   // cards with little text can confuse the page-layout step: retry in sparse-text mode
-  if ((data.text || '').replace(/[^A-Za-z]/g, '').length < 25) {
-    try {
-      await w.setParameters({ tessedit_pageseg_mode: '11' });
-      const second = (await w.recognize(prepped)).data;
-      if ((second.text || '').replace(/[^A-Za-z]/g, '').length > (data.text || '').replace(/[^A-Za-z]/g, '').length) data = second;
-    } finally { await w.setParameters({ tessedit_pageseg_mode: '3' }); }
+  if (letters(full.text) < 25) {
+    const sparse = await readLines(w, cardCanvas, 11);
+    rawAll += '\n' + sparse.text;
+    if (letters(sparse.text) > letters(full.text)) full = sparse;
   }
-  // also read the name bar on its own — big text, best odds
+  const fullText = keepLines(full).join('\n');
+  // 2) the name bar on its own — big text, best odds for matching
   const band = canvasOf(cardCanvas.width, cardCanvas.height * 0.11);
   band.getContext('2d').drawImage(cardCanvas, 0, cardCanvas.height * 0.025, cardCanvas.width, band.height, 0, 0, band.width, band.height);
-  const { data: top } = await w.recognize(ocrPrep(band));
-  return { text: data.text || '', top: top.text || '' };
+  const topLines = await readLines(w, band, null);
+  const top = topLines.map(l => l.words.map(x => x.text).join(' ')).join('\n');
+  // 3) only the name bar, type line and text box (no art, symbols or footer)
+  let sections = null;
+  try {
+    const std = canvasOf(W, H); std.getContext('2d').drawImage(cardCanvas, 0, 0, W, H);
+    const m = measureRegions(std, { hasStat: true });
+    if (m.box) {
+      const k = cardCanvas.width / W, sc = r => r && { x: Math.round(r.x * k), y: Math.round(r.y * k), w: Math.round(r.w * k), h: Math.round(r.h * k) };
+      const pt = m.pt && !m.pt.guess ? { ...sc(m.pt), color: m.values.boxColor } : null;
+      const one = async r => (r ? keepLines(await readLines(w, cropOf(cardCanvas, sc(r)), 7, 1.8)).join(' ') : '');
+      const name = await one(m.name);
+      let type = await one(m.type);
+      // type bar not recognised (showcase frames): try the strip just above the text box
+      if (!type) {
+        const guess = { x: m.box.x, y: Math.max(0, m.box.y - Math.round(H * 0.068)), w: m.box.w, h: Math.round(H * 0.062) };
+        const t = await one(guess);
+        if (/—|-|\b(creature|instant|sorcery|artifact|enchantment|land|planeswalker|legendary|battle|kindred|tribal|token)\b/i.test(t)) type = t;
+      }
+      const rules = keepLines(await readLines(w, cropOf(cardCanvas, sc(m.box), pt), 6, 1.8)).join('\n');
+      if (rules.replace(/[^A-Za-z]/g, '').length >= 4) sections = { name, type, rules };
+    }
+  } catch { /* fall back to the whole-card reading */ }
+  const text = sections ? [sections.name, sections.type, sections.rules].filter(Boolean).join('\n') : fullText;
+  const raw = rawAll; // unfiltered, only for finding the card's name
+  return { text, top, full: fullText, sections, raw };
 }
 
 const cleanLine = l => l.replace(/[|_~=<>{}[\]@#$%^*+\\/]+/g, ' ').replace(/[^A-Za-z0-9',\- ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 export function nameCandidates(ocr) {
-  const lines = [...ocr.top.split('\n'), ...ocr.text.split('\n').slice(0, 5)].map(cleanLine).filter(l => /[A-Za-z]{3}/.test(l));
+  const lines = [...ocr.top.split('\n'), ...ocr.text.split('\n').slice(0, 5), ...(ocr.raw || '').split('\n').slice(0, 5)].map(cleanLine).filter(l => /[A-Za-z]{3}/.test(l));
   const out = [];
   for (const l of lines) {
     // drop trailing short junk (mana-symbol misreads) and leading single letters
     const words = l.split(' ').filter((w2, i, a) => !(w2.length <= 2 && (i === a.length - 1 || i === 0) && !/^(of|to|in|on|the|a)$/i.test(w2)));
     const s = words.join(' ').trim();
     if (s.length >= 3 && !out.includes(s)) out.push(s);
-    if (out.length >= 5) break;
+    if (out.length >= 8) break;
   }
   return out;
 }
@@ -443,7 +513,7 @@ export async function readRegion(canvas, r) {
       const w = await ocrWorker();
       await w.setParameters({ tessedit_pageseg_mode: '6' });
       const { data } = await w.recognize(ocrPrep(crop, 1.8));
-      await w.setParameters({ tessedit_pageseg_mode: '3' });
+      await w.setParameters({ tessedit_pageseg_mode: '6' });
       return data.text || '';
     } finally { reading--; }
   });
