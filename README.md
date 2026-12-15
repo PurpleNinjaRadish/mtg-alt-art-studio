@@ -5,6 +5,8 @@ Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**
 1. **Deck:** paste or upload a Moxfield `.txt` export. Every card's name, mana cost, type line, rules text, P/T, loyalty and defense comes from **Scryfall**. Misspelled names get fuzzy-matched and flagged, and unknown names are listed so you can fix them.
 2. **Style:** lock one style reference image and add optional style notes.
 3. **Art:** the image AI you pick paints a vertical 3:4 illustration for every face, matching your reference. You can reroll any card, add direction for that card, step back through its last 4 versions, or upload your own art.
+   - **Find art for this card** (in each card's view): browse every unique printing on **Scryfall** or community images from an **MPC Autofill** server. Pick *Use this whole card* to print that image, or *Use its art in my frame* (Scryfall art crops).
+   - **Check card text:** sends cards that print from an image to the Convert tab, which compares their text with Scryfall. Fix any differences with *Patch text*, then *Add to deck*.
 4. **Frame:** restyle every card at once, with a live preview on any card in your deck.
    - **13 presets** (original designs inspired by different eras and moods, not copies of official frames): Full art, Classic window, Old school, Gilded, Gothic, Borderless, Minimal, Parchment, Storybook, Ink sketch, Neon, Stained glass, Modern clean.
    - **Layout & border:** full art, classic window or minimal; solid, card-tinted or two-color gradient border; width; grain, stone or linen texture; outline color and width.
@@ -14,7 +16,13 @@ Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**
    - **Mana & P/T:** symbol size and shadow, plus P/T box and text colors.
    - **Art framing:** zoom and focal point.
    - **Your presets:** save, import or export them as JSON. **Your fonts:** upload any .ttf, .otf or .woff font you own.
-5. **Print:** a US Letter PDF holding 3×3 cards at 63×88 mm with 300 DPI renders and corner crop marks. Back pages are mirrored for long-edge duplex printing. Double-faced cards get their real back face, and every other card gets a card back (a default design or your own image).
+5. **Print & export:** pick a print preset and build the PDF. Back pages are mirrored for long-edge duplex printing. Double-faced cards get their real back face, and every other card gets a card back (a default design or your own image).
+   - **Presets:** Letter or A4 3×3, Letter with 1 mm bleed and cut lines, cutting machine with gaps, Legal 3×4, A3 4×4, fronts only. Your last settings are kept automatically.
+   - **Advanced:** page size (or custom) and orientation, columns and rows, card size, size correction for printers that scale, margin, bleed width and fill (mirrored edge, stretched edge or black), gaps, corner marks or full cut lines with color and width, back shift, and PNG or JPEG quality. Save your own presets, and import or export them as JSON.
+   - **Card images with bleed (ZIP):** one PNG per card, ready for Proxxied or a print shop.
+   - **MPC Autofill order (ZIP):** `order.xml` plus your card images with ⅛ inch bleed. Unzip it, run the MPC Autofill desktop tool in that folder and pick the order. It uploads your images to MakePlayingCards, with no Google Drive needed.
+
+**Simple and Advanced:** the app starts in Simple mode, with automatic settings and a few basic choices on every tab. Switch on **Advanced** (top right) to see every fine-tuning control.
 
 All rules text is typeset by the app from Scryfall data. The AI never writes text into the art, so cards don't come out with typos.
 
@@ -28,7 +36,7 @@ The **Convert** tab turns PDF pages or images of cards (from Gemini, MPCFill or 
 2. **Upscale:** each card is resized to 63×88 mm at 300 DPI with sharpening.
 3. **Read & match:** OCR runs on the device (Tesseract, bundled for offline use). Cards are matched on Scryfall by name, and the text-match score lists any words that differ. Unmatched names autocomplete from Scryfall.
 4. **Choose per card:**
-   - **Patch text (keep original frame)** keeps the card image exactly as it is (border, frame, art, mana and set symbols, P/T) and replaces only the name, type line and rules text with Scryfall's exact text, in the card's own colors. The text box's own texture is kept, and Patch text never switches a card to Rebuild. The app re-reads only the patched areas: a card that reads right gets **Patched N%**, one that needs a look gets **Patched — check**, and if no text box is found the original is kept and marked **Text box not found**. In the card's compare view you can see the detected areas and move their edges with sliders (or tap Auto-detect).
+   - **Patch text (keep original frame)** keeps the card image exactly as it is (border, frame, art, mana and set symbols, P/T) and replaces only the name, type line and rules text with Scryfall's exact text. By default each area is blanked out in the card's own color and the new text is set in crisp black (or white on dark boxes), as large as reads well, centered and wrapped around the P/T box, with Scryfall's mana symbols. *Fill the text box* makes it as big as fits; *Keep original texture* (Advanced) keeps the box's texture instead of blanking it. Patch text never switches a card to Rebuild. The app re-reads only the patched areas: a card that reads right gets **Patched N%**, one that needs a look gets **Patched — check**, and if no text box is found the original is kept and marked **Text box not found**. In the card's compare view you can see the detected areas and move their edges with sliders (or tap Auto-detect).
    - **Text to write:** edit the name, type line, rules and flavor text a card gets (mana as `{2}{G}`, `{T}`), turn reminder and flavor text on or off, or reset to Scryfall.
    - **Font, size and text box:** pick the name, type and rules fonts (including your uploaded fonts), sizes, line spacing, alignment and text color; rules text can shrink to fit or **fill the text box**. The box background can keep its original texture or be filled with the card's color or a color you pick.
    - **My style:** *Save as my style* stores those choices; *Use my style on all cards* applies them everywhere. With **Auto-apply my patch style** on (Convert tab), every patched card uses it unless you changed that card by hand. The Convert tab also has switches to write or leave out reminder and flavor text on all patched cards. It's free and offline, and it's the default for cards whose text doesn't match.
@@ -60,7 +68,7 @@ cp .env.example .env          # set any of GEMINI_API_KEY / OPENAI_API_KEY / OPE
 docker compose up -d --build  # or: docker run -p 8080:8080 -e GEMINI_API_KEY=... ghcr.io/purpleninjaradish/mtg-alt-art-studio
 ```
 
-The container serves the app and proxies image requests (`/api/gemini/<model>`, `/api/openai/images/*`, `/api/openrouter/images`) using whichever keys you set. It's rate-limited (`RATE_PER_MIN`, default 30). If you open the server to other devices, set `STUDIO_TOKEN` and enter the same code in the app under ⚙ → *Server access code*.
+The container serves the app and proxies image requests (`/api/gemini/<model>`, `/api/openai/images/*`, `/api/openrouter/images`) using whichever keys you set. Set `MPC_SERVER` to an MPC Autofill backend (for example your own copy) to search it from the web version, and the container also fetches Scryfall and Google Drive card images for the browser (`/api/img`, limited to those hosts). The Android app can reach both directly: enter the MPC Autofill address in ⚙ Settings. It's rate-limited (`RATE_PER_MIN`, default 30). If you open the server to other devices, set `STUDIO_TOKEN` and enter the same code in the app under ⚙ → *Server access code*.
 
 To use it from the APK, enter the server's LAN address in ⚙ → *Studio server URL*, e.g. `http://192.168.1.20:8080`.
 
@@ -108,7 +116,7 @@ Set this in ⚙ Settings › **Export & files**, which shows the exact location 
 ## Printing tips
 
 - Print at **100% / Actual size**, two-sided, **flip on long edge**.
-- Run **Test sheet (first 9)** first. If the backs come out shifted, measure the offset and set *Back shift X/Y*.
+- Run **Test sheet (first page)** first. If the backs come out shifted, measure the offset and set *Back shift X/Y*.
 - Sleeve each proxy in front of a bulk common if you want real card feel.
 
 ## Builds (GitHub Actions)
@@ -119,7 +127,9 @@ Set this in ⚙ Settings › **Export & files**, which shows the exact location 
 
 ## Credits
 
-Mana symbol glyphs come from the [Mana](https://github.com/andrewgioia/mana) project by Andrew Gioia (font: SIL OFL 1.1, code: MIT). They're bundled in `src/symbols/` so they work offline.
+Mana symbols are Scryfall's own symbol images ([symbology API](https://scryfall.com/docs/api/card-symbols)), downloaded once and kept on the device. As an offline fallback (Frame tab → *Mana symbols*), glyphs from the [Mana](https://github.com/andrewgioia/mana) project by Andrew Gioia are bundled (font: SIL OFL 1.1, code: MIT).
+
+Art search uses the public APIs of Scryfall and [MPC Autofill](https://github.com/chilli-axe/mpc-autofill); orders follow the MPC Autofill desktop tool's XML format. No code from Card Conjurer, MPC Autofill or Proxxied is included.
 
 
 Card data comes from [Scryfall](https://scryfall.com) and is cached for 24 hours, following Scryfall's API guidelines. This project isn't affiliated with Scryfall, Google or Wizards of the Coast. Magic: The Gathering is a trademark of Wizards of the Coast.

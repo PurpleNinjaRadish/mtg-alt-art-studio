@@ -1,16 +1,54 @@
 // Mana symbols drawn the way printed cards show them: a coloured disc with a
 // small drop shadow and the symbol glyph on top. Glyphs come from the open-source
 // Mana project (src/symbols/LICENSE.txt), bundled so the APK works offline.
+import * as store from './store.js';
+import { getJson, getText } from './net.js';
 const files = import.meta.glob('./symbols/*.svg', { eager: true, query: '?url', import: 'default' });
 
 export const DISC = {
   W: '#f0f2c0', U: '#b5cde3', B: '#aca29a', R: '#db8664', G: '#93b483', N: '#beb9b2',
 };
 
-export const symbolOpts = { shadow: true };
+export const symbolOpts = { shadow: true, source: 'scryfall' };
 const glyphs = new Map();
 let ready;
+// Scryfall's own symbol images (https://api.scryfall.com/symbology), downloaded once and
+// kept on the device. If they can't be fetched, the bundled Mana glyphs are used instead.
+const scry = new Map();
+let scryReady;
+export function loadScryfallSymbols() {
+  if (scryReady) return scryReady;
+  scryReady = (async () => {
+    let svgs = (await store.get('scry-svgs-v1').catch(() => null)) || {};
+    if (Object.keys(svgs).length < 60) {
+      const list = (await getJson('https://api.scryfall.com/symbology')).data.filter(s => s.svg_uri);
+      const todo = list.filter(s => !svgs[s.symbol]);
+      for (let i = 0; i < todo.length; i += 10) {
+        await Promise.all(todo.slice(i, i + 10).map(async s => { try { svgs[s.symbol] = await getText(s.svg_uri); } catch { /* skip */ } }));
+      }
+      if (Object.keys(svgs).length) await store.set('scry-svgs-v1', svgs).catch(() => {});
+    }
+    await Promise.all(Object.entries(svgs).map(([sym, text]) => new Promise(res => {
+      const img = new Image();
+      img.onload = () => { scry.set(sym.toUpperCase(), img); res(); };
+      img.onerror = () => res();
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text);
+    })));
+    return scry.size;
+  })().catch(e => { console.warn('Scryfall symbols unavailable, using built-in ones', e); scryReady = null; return 0; });
+  return scryReady;
+}
+export const scryfallSymbolCount = () => scry.size;
+
 export function loadSymbols() {
+  if (symbolOpts.source === 'scryfall') {
+    const s = loadScryfallSymbols();
+    // first download can take a few seconds; don't hold up drawing for ever
+    return Promise.all([loadMana(), Promise.race([s, new Promise(r => setTimeout(r, 12000))])]);
+  }
+  return loadMana();
+}
+function loadMana() {
   if (!ready) ready = Promise.all(Object.entries(files).map(([path, url]) => new Promise(res => {
     const name = path.split('/').pop().replace('.svg', '');
     const img = new Image();
@@ -52,6 +90,14 @@ function disc(ctx, cx, cy, r, fill) {
 
 // Returns false if glyphs are not loaded yet (caller can fall back).
 export function drawManaSymbol(ctx, code, cx, cy, d) {
+  const sc = symbolOpts.source === 'scryfall' && scry.get('{' + code.toUpperCase() + '}');
+  if (sc) {
+    ctx.save();
+    if (symbolOpts.shadow) { ctx.beginPath(); ctx.arc(cx - d * 0.055, cy + d * 0.06, d / 2, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,.85)'; ctx.fill(); }
+    ctx.drawImage(sc, cx - d / 2, cy - d / 2, d, d);
+    ctx.restore();
+    return true;
+  }
   if (!glyphs.size) return false;
   const r = d / 2;
   const parts = code.toUpperCase().split('/');

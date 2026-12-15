@@ -8,9 +8,10 @@ import { estimate, spent, resetMonth, money, canBatch, priceFor } from './cost.j
 import { submitBatch, checkJob, pendingJobs, jobs as batchJobs, cancelJob, clearFinished } from './batch.js';
 import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl, listOpenRouterModels, startOpenRouterLogin, finishOpenRouterLogin } from './providers.js';
 import { renderFace, renderBack, W, H, DEFAULT_FRAME, FRAME_PRESETS } from './render.js';
-import { buildPdf } from './pdf.js';
+import { buildPdf, layout as printLayout, addBleed, previewSVG, PRINT_BASE, BUILTIN_PRINT_PRESETS, pageSize } from './pdf.js';
 import { matchFrame } from './frameMatch.js';
 import { patchText, patchFace, PATCH_BASE } from './patch.js';
+import { scryfallArts, mpcArts, imageData, toCardImage } from './artfind.js';
 import * as store from './store.js';
 import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName } from './files.js';
 
@@ -70,6 +71,7 @@ let styleRef = null;                       // data URL
 let backImage = null;                      // data URL
 let conn = { useServer: false, base: '', ok: false, label: 'Checking…' };
 let stopFlag = false;
+let studio = { base: '', info: null };     // the Docker server, if one answered
 const busy = new Set();                    // artKeys generating
 const errors = new Map();                  // artKey -> message
 const thumbs = new Map();                  // `${artKey}#${ver}` -> data URL
@@ -155,6 +157,7 @@ async function refreshConn() {
   let s = null, base = '';
   if (settings.serverBase) { base = settings.serverBase; s = await detectServer(base); }
   else if (!isNative() && location.protocol.startsWith('http')) { s = await detectServer(''); }
+  studio = { base, info: s };
   const serverHas = s && (s.providers ? s.providers[p] : (p === 'gemini' && s.gemini));
   // An OpenRouter sign-in on this device wins over the server's key.
   const preferOwn = p === 'openrouter' && settings.openrouterKey;
@@ -632,10 +635,12 @@ $('#cvExport').addEventListener('click', async () => {
     const batch = `Converted ${stamp}`;
     let r;
     if (settings.cvFormat === 'pdf') {
-      const back = settings.duplex && settings.backMode === 'all' ? await renderBackURL() : null;
-      const slots = cv.map(e => ({ front: e.result, back }));
+      const back0 = P.duplex !== false && P.backMode === 'all' ? await renderBackURL() : null;
       cvStatus('Building PDF…');
-      const doc = buildPdf(slots, { duplex: settings.duplex && !!back, gap: settings.gap, marks: settings.marks, backOffsetX: settings.offX, backOffsetY: settings.offY });
+      const back = back0 ? await addBleed(back0, P) : null;
+      const slots = [];
+      for (const e of cv) slots.push({ front: await addBleed(e.result, P), back });
+      const { doc } = buildPdf(slots, P);
       r = await saveBlob(doc.output('blob'), `${batch}.pdf`, { title: `${batch}.pdf` });
     } else {
       const files = [];
@@ -787,6 +792,17 @@ $('#cvvPShow').addEventListener('change', () => { cvvShow = 'result'; renderCvVi
 $('#cvvPAuto').addEventListener('click', () => { const e = cv[cvvIdx]; e.patchArea = null; e.patchAuto = null; e.result = null; cvvShow = 'result'; cvSave(); renderCvView(); });
 
 // ---------- patch text: text edits and style ----------
+// v2 defaults: blank out + dark text. Styles saved before that kept the old texture mode by default.
+if (!settings.patchStyleV2) {
+  if (settings.patchStyle?.fill === 'keep') delete settings.patchStyle.fill;
+  if (settings.patchStyle?.fit === 'fit') delete settings.patchStyle.fit;
+  settings.patchStyleV2 = true; saveSettings();
+}
+// ---------- simple / advanced ----------
+function applyAdv() { document.body.classList.toggle('adv-on', !!settings.advanced); $('#advMode').checked = !!settings.advanced; }
+$('#advMode').addEventListener('change', e => { settings.advanced = e.target.checked; saveSettings(); applyAdv(); });
+applyAdv();
+
 function patchBaseStyle() { return { ...PATCH_BASE, reminder: settings.patchReminder, flavor: settings.patchFlavor }; }
 function patchStyleOf(e) {
   return { ...patchBaseStyle(), ...(settings.patchAutoApply ? settings.patchStyle : {}), ...(e.patchStyle || {}) };
@@ -816,8 +832,9 @@ function syncPatchStyle(e) {
   rng('Line', st.lineSpacing, v => (+v ? (+v).toFixed(2) : 'auto'));
   $('#cvvSText').disabled = st.fit === 'fill';
   $('#cvvSFit').value = st.fit; $('#cvvSAlign').value = st.align || '';
-  $('#cvvSColorMode').value = st.color ? 'mine' : ''; if (st.color) $('#cvvSColor').value = st.color;
-  $('#cvvSColor').hidden = !st.color;
+  const isHex = /^#/.test(st.color || '');
+  $('#cvvSColorMode').value = isHex ? 'mine' : st.color === 'match' ? 'match' : ''; if (isHex) $('#cvvSColor').value = st.color;
+  $('#cvvSColor').hidden = !isHex;
   $('#cvvSFill').value = st.fill; $('#cvvSFillColor').value = st.fillColor; $('#cvvSFillColor').hidden = st.fill !== 'color';
   $('#cvvSReminder').checked = st.reminder !== false; $('#cvvSFlavor').checked = st.flavor !== false;
   const own = e.patchStyle && Object.keys(e.patchStyle).length;
@@ -845,7 +862,7 @@ document.querySelectorAll('#cvvPStyle .pfont').forEach(sel => sel.addEventListen
   $('#cvvS' + id).addEventListener('input', ev => setCardStyle(k, +ev.target.value)));
 $('#cvvSFit').addEventListener('change', ev => setCardStyle('fit', ev.target.value));
 $('#cvvSAlign').addEventListener('change', ev => setCardStyle('align', ev.target.value));
-$('#cvvSColorMode').addEventListener('change', ev => setCardStyle('color', ev.target.value ? $('#cvvSColor').value : ''));
+$('#cvvSColorMode').addEventListener('change', ev => setCardStyle('color', ev.target.value === 'mine' ? $('#cvvSColor').value : ev.target.value));
 $('#cvvSColor').addEventListener('input', ev => setCardStyle('color', ev.target.value));
 $('#cvvSFill').addEventListener('change', ev => setCardStyle('fill', ev.target.value));
 $('#cvvSFillColor').addEventListener('input', ev => setCardStyle('fillColor', ev.target.value));
@@ -1490,6 +1507,7 @@ async function refreshViewer() {
   $('#vFlip').hidden = d.card.faces.length < 2;
   const hasImport = fi === 0 && !!(await store.get(printKey(d.card)));
   $('#vPrintWrap').hidden = !hasImport;
+  $('#vCheck').hidden = !(hasImport && d.printMode === 'image');
   if (hasImport) $('#vPrintMode').value = d.printMode === 'image' ? 'image' : 'frame';
   $('#viewerImg').src = await renderFaceURL(d, fi, { scale: 0.6 });
   const { rec } = await getArt(key);
@@ -1536,6 +1554,90 @@ $('#vPng').addEventListener('click', async () => {
   await saveBlob(blob, `${d.card.faces[viewer.fi].name.replace(/[^\w\- ]+/g, '').trim()}.png`);
 });
 onTap($('#vClose'), () => closeModal(dlg));
+
+// ---------- find art ----------
+const findCtx = () => ({ serverBase: studio.base || '', serverOk: !!studio.info, serverMpc: !!studio.info?.mpc, token: settings.token, mpcServer: settings.mpcServer });
+let findResults = [], findSel = null;
+function vMsg(t, err = false) { const st = $('#vStatus'); st.textContent = t; st.className = 'status' + (err ? ' err' : ''); }
+$('#vFindGo').addEventListener('click', async () => {
+  const d = deck[viewer.i]; if (!d) return;
+  const src = $('#vSrc').value;
+  $('#vResults').innerHTML = '<div class="spin"></div>'; $('#vPick').hidden = true; findSel = null;
+  try {
+    findResults = src === 'mpc' ? await mpcArts(d.card, viewer.fi, findCtx()) : await scryfallArts(d.card, viewer.fi);
+    $('#vResults').innerHTML = findResults.length
+      ? findResults.map((r, n) => `<img loading="lazy" data-n="${n}" src="${esc(r.thumb)}" alt="${esc(r.label)}" title="${esc(r.label)}" referrerpolicy="no-referrer" />`).join('')
+      : '<p class="hint small">Nothing found for this card.</p>';
+    vMsg(findResults.length ? `${findResults.length} image(s). Tap one to choose it.` : '');
+  } catch (e) { $('#vResults').innerHTML = ''; vMsg('Search failed: ' + e.message, true); }
+});
+$('#vResults').addEventListener('click', e => {
+  const im = e.target.closest('img[data-n]'); if (!im) return;
+  findSel = findResults[+im.dataset.n];
+  $('#vResults').querySelectorAll('img').forEach(x => x.classList.toggle('sel', x === im));
+  $('#vPick').hidden = false; $('#vPickImg').src = findSel.preview;
+  $('#vPickInfo').textContent = findSel.label;
+  $('#vUseArt').hidden = !findSel.art;
+  $('#vUseCard').disabled = viewer.fi !== 0;
+  $('#vUseCard').title = viewer.fi !== 0 ? 'Whole-card images are used for the front face' : '';
+});
+$('#vUseCard').addEventListener('click', async () => {
+  const d = deck[viewer.i]; if (!d || !findSel) return;
+  vMsg('Downloading the full image…');
+  try {
+    const img = await toCardImage(await imageData(findSel.full, findCtx()), W, H);
+    await store.set(printKey(d.card), img);
+    d.printMode = 'image'; d.printVer = (d.printVer || 0) + 1; d.printFrom = findSel.source;
+    LS.set('deck-v1', deck);
+    await refreshViewer(); refreshTile(viewer.i); updateArtStatus();
+    vMsg('Using this card image. Tap “Check this card’s text” to compare it with Scryfall.');
+  } catch (e) { vMsg(e.message, true); }
+});
+$('#vUseArt').addEventListener('click', async () => {
+  const d = deck[viewer.i]; if (!d || !findSel?.art) return;
+  vMsg('Downloading the art…');
+  try {
+    const key = artKey(d.card, viewer.fi);
+    const img = await downscale(await imageData(findSel.art, findCtx()), 1400);
+    const rec = (await store.get(key)) || { versions: [], cur: 0 };
+    rec.versions.push(img); if (rec.versions.length > 4) rec.versions.shift();
+    rec.cur = rec.versions.length - 1;
+    await store.set(key, rec);
+    if (viewer.fi === 0 && d.printMode === 'image') { delete d.printMode; LS.set('deck-v1', deck); }
+    await refreshViewer(); refreshTile(viewer.i); updateArtStatus();
+    vMsg('Art added to this card in your frame.');
+  } catch (e) { vMsg(e.message, true); }
+});
+
+// send card images to Convert to compare their text with Scryfall (and patch it there)
+async function checkCardImages(list) {
+  if (!list.length) return false;
+  const files = [];
+  for (const { name, url } of list) files.push(new File([await (await fetch(url)).blob()], `${fileSafe(name)}.png`, { type: 'image/png' }));
+  const keep = [$('#cvRows').value, $('#cvCols').value];
+  $('#cvRows').value = '1'; $('#cvCols').value = '1';
+  const before = cv.length;
+  await sendToConvert(files);
+  await new Promise(r => setTimeout(r, 400));
+  while (cvBusy) await new Promise(r => setTimeout(r, 300));
+  [$('#cvRows').value, $('#cvCols').value] = keep;
+  // we already know which card each image is: use that where the reader couldn't tell
+  const added = cv.slice(before);
+  for (let k = 0; k < added.length && k < list.length; k++) if (!added[k].card || added[k].card.name !== list[k].name) await cvSetName(added[k], list[k].name);
+  cvSave(); renderCvList();
+  cvStatus(`Checked ${added.length} card image(s) against Scryfall. Open a card to compare, then use Patch text to fix it and “Add to deck”.`);
+  return true;
+}
+$('#vCheck').addEventListener('click', async () => {
+  const d = deck[viewer.i]; const url = d && await store.get(printKey(d.card)); if (!url) return;
+  closeModal(dlg); await checkCardImages([{ name: d.card.name, url }]);
+});
+$('#checkImages').addEventListener('click', async () => {
+  const list = [];
+  for (const d of deck) if (d.printMode === 'image') { const url = await store.get(printKey(d.card)); if (url) list.push({ name: d.card.name, url }); }
+  if (!list.length) { $('#artStatus').textContent = 'No cards print from a card image yet. Use “Find art” on a card and pick “Use this whole card” first.'; return; }
+  await checkCardImages(list);
+});
 onTap($('#vX'), () => closeModal(dlg));
 dlg.addEventListener('close', () => { viewer.i = -1; });
 
@@ -1723,16 +1825,65 @@ async function renderFramePreview() {
 }
 
 // ---------- print tab ----------
-const bind = (id, key, prop = 'value', cast = v => v) => {
-  const el = $(id); el[prop] = settings[key];
-  el.addEventListener('change', () => { settings[key] = cast(el[prop]); saveSettings(); });
-};
-bind('#duplex', 'duplex', 'checked');
-bind('#marks', 'marks', 'checked');
-bind('#backMode', 'backMode');
-bind('#gap', 'gap', 'value', Number);
-bind('#offX', 'offX', 'value', Number);
-bind('#offY', 'offY', 'value', Number);
+// settings.print = the current print settings (kept automatically); userPrintPresets = your library
+if (!settings.print) settings.print = { ...PRINT_BASE, duplex: settings.duplex ?? true, backMode: settings.backMode || 'all',
+  marks: settings.marks === false ? 'none' : 'corners', gap: +settings.gap || 0, offX: +settings.offX || 0, offY: +settings.offY || 0 };
+let P = { ...PRINT_BASE, ...settings.print };
+let userPrintPresets = LS.get('print-presets-v1', {});
+function allPrintPresets() { return { ...Object.fromEntries(Object.entries(BUILTIN_PRINT_PRESETS).map(([k, v]) => [k, { ...PRINT_BASE, ...v }])), ...userPrintPresets }; }
+const presetEq = (a, b2) => Object.keys(PRINT_BASE).every(k => String(a[k] ?? PRINT_BASE[k]) === String(b2[k] ?? PRINT_BASE[k]));
+function renderPrintUI() {
+  const all = allPrintPresets(), cur = Object.keys(all).find(k => presetEq(all[k], P));
+  const mine = Object.keys(userPrintPresets);
+  $('#pPreset').innerHTML = (cur ? '' : '<option value="">Last used (edited)</option>') +
+    `<optgroup label="Built-in">${Object.keys(BUILTIN_PRINT_PRESETS).map(k => `<option>${esc(k)}</option>`).join('')}</optgroup>` +
+    (mine.length ? `<optgroup label="My presets">${mine.map(k => `<option>${esc(k)}</option>`).join('')}</optgroup>` : '');
+  $('#pPreset').value = cur || '';
+  $('#pDelete').disabled = !cur || !(cur in userPrintPresets);
+  document.querySelectorAll('[data-p]').forEach(el => { const v = P[el.dataset.p]; el.value = v ?? ''; });
+  document.querySelectorAll('.p-custom').forEach(el => (el.hidden = P.page !== 'custom'));
+  $('#pBackMode').value = P.duplex === false ? 'none' : P.backMode;
+  const L = printLayout(P), pg = pageSize(P);
+  $('#pPreview').innerHTML = previewSVG(P);
+  const n = deck.reduce((t, d) => t + d.entry.qty, 0);
+  $('#pSummary').textContent = `${(PAGES_LABEL[P.page] || 'Custom')} ${P.orientation}, ${Math.round(pg.w)}×${Math.round(pg.h)} mm · ${L.cols}×${L.rows} = ${L.per} cards per page` +
+    (P.bleed ? ` · ${P.bleed} mm bleed` : '') + (P.gap ? ` · ${P.gap} mm gaps` : '') + (n ? ` · your deck: ${n} cards on ${Math.ceil(n / L.per)} page(s)` : '');
+}
+const PAGES_LABEL = { letter: 'US Letter', a4: 'A4', legal: 'US Legal', tabloid: 'Tabloid', a3: 'A3', custom: 'Custom' };
+function printChanged() { settings.print = { ...P }; saveSettings(); renderPrintUI(); }
+document.querySelectorAll('[data-p]').forEach(el => el.addEventListener('change', () => {
+  const k = el.dataset.p, num = el.type === 'number' || ['cols', 'rows'].includes(k);
+  P[k] = num ? (el.value === '' ? PRINT_BASE[k] : +el.value) : el.value;
+  printChanged();
+}));
+$('#pPreset').addEventListener('change', e => { const pr = allPrintPresets()[e.target.value]; if (pr) { P = { ...PRINT_BASE, ...pr }; printChanged(); } });
+$('#pBackMode').addEventListener('change', e => { if (e.target.value === 'none') P.duplex = false; else { P.duplex = true; P.backMode = e.target.value; } printChanged(); });
+$('#pSave').addEventListener('click', () => {
+  const name = (prompt('Name for this print preset:', 'My printer') || '').trim(); if (!name) return;
+  if (name in BUILTIN_PRINT_PRESETS) { alert('That name is used by a built-in preset.'); return; }
+  userPrintPresets[name] = { ...P }; LS.set('print-presets-v1', userPrintPresets); renderPrintUI();
+});
+$('#pDelete').addEventListener('click', () => {
+  const name = $('#pPreset').value; if (!(name in userPrintPresets) || !confirm(`Delete the preset “${name}”?`)) return;
+  delete userPrintPresets[name]; LS.set('print-presets-v1', userPrintPresets); renderPrintUI();
+});
+$('#pExport').addEventListener('click', async () => {
+  const data = { app: 'mtg-alt-art-studio', kind: 'print-presets', current: P, presets: userPrintPresets };
+  await saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'alt-art-print-presets.json');
+});
+$('#pImport').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  try {
+    const j = JSON.parse(await file.text());
+    const clean = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => k in PRINT_BASE));
+    const got = Object.entries(j.presets || {}).filter(([k]) => !(k in BUILTIN_PRINT_PRESETS));
+    for (const [k, v] of got) userPrintPresets[k] = { ...PRINT_BASE, ...clean(v) };
+    LS.set('print-presets-v1', userPrintPresets);
+    $('#printStatus').className = 'status'; $('#printStatus').textContent = `Imported ${got.length} print preset(s).`;
+    renderPrintUI();
+  } catch { $('#printStatus').className = 'status err'; $('#printStatus').textContent = 'That file isn’t a print preset file.'; }
+});
+renderPrintUI();
 async function showBack() { $('#backPreview').style.backgroundImage = `url(${await renderBackURL()})`; }
 $('#backFile').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
@@ -1741,49 +1892,129 @@ $('#backFile').addEventListener('change', async e => {
 });
 $('#backClear').addEventListener('click', async () => { backImage = null; await store.del('backImage'); showBack(); });
 
+// every printed copy of every card: [{ d, front, back }] (images at 300 DPI, no bleed)
+async function deckSlots(st, limit = 0) {
+  const fronts = new Map(), backs = new Map();
+  const wantBack = P.duplex !== false;
+  const cardBack = wantBack && P.backMode === 'all' ? await renderBackURL() : null;
+  const slots = [];
+  for (const d of deck) for (let n = 0; n < d.entry.qty; n++) slots.push(d);
+  const use = limit ? slots.slice(0, limit) : slots;
+  const out = [];
+  let k = 0;
+  for (const d of use) {
+    k++;
+    if (!fronts.has(d.key)) {
+      st.textContent = `Rendering ${k} of ${use.length}: ${d.card.name}`;
+      fronts.set(d.key, await renderFaceURL(d, 0, { type: 'image/png' }));
+      if (d.card.dfc) backs.set(d.key, await renderFaceURL(d, 1, { type: 'image/png' }));
+    }
+    out.push({ d, front: fronts.get(d.key), back: wantBack ? (backs.get(d.key) || cardBack) : null, dfcBack: backs.get(d.key) || null, cardBack });
+  }
+  return out;
+}
 async function makePdf(limit) {
   const st = $('#printStatus');
   if (!deck.length) { st.textContent = 'Check a decklist first.'; st.className = 'status err'; return; }
   st.className = 'status';
   $('#buildPdf').disabled = $('#testPdf').disabled = true;
   try {
+    const L = printLayout(P);
     const { total, done } = await updateArtStatus();
-    if (done < total) st.textContent = `Note: ${total - done} face(s) have no art yet and will print with a placeholder.`;
-    const fronts = new Map(), backs = new Map();
-    const cardBack = settings.duplex && settings.backMode === 'all' ? await renderBackURL() : null;
-    const slots = [];
-    for (const d of deck) for (let n = 0; n < d.entry.qty; n++) slots.push(d);
-    const use = limit ? slots.slice(0, limit) : slots;
-    let k = 0;
+    const raw = await deckSlots(st, limit ? L.per : 0);
+    const q = P.quality === 'max' ? { type: 'image/png' } : { type: 'image/jpeg', q: 0.92 };
+    const bled = new Map();
+    const bleedOf = async url => { if (!url) return null; if (!bled.has(url)) bled.set(url, await addBleed(url, P, q).then(u => (P.bleed ? u : toFmt(u, q)))); return bled.get(url); };
     const out = [];
-    for (const d of use) {
-      k++;
-      if (!fronts.has(d.key)) {
-        st.textContent = `Rendering ${k} of ${use.length}: ${d.card.name}`;
-        fronts.set(d.key, await renderFaceURL(d, 0));
-        if (d.card.dfc && settings.duplex) backs.set(d.key, await renderFaceURL(d, 1));
-      }
-      out.push({ front: fronts.get(d.key), back: backs.get(d.key) || cardBack });
-    }
+    for (const sl of raw) out.push({ front: await bleedOf(sl.front), back: await bleedOf(sl.back) });
     st.textContent = 'Assembling PDF…';
     await new Promise(r => setTimeout(r, 30));
-    const doc = buildPdf(out, {
-      duplex: settings.duplex, gap: settings.gap, marks: settings.marks,
-      backOffsetX: settings.offX, backOffsetY: settings.offY, onProgress: m => (st.textContent = m),
-    });
+    const { doc, sheets } = buildPdf(out, P, { onProgress: m => (st.textContent = m) });
     const blob = doc.output('blob');
-    const sheets = Math.ceil(out.length / 9);
     const saved = await saveBlob(blob, limit ? 'alt-art-test-sheet.pdf' : 'alt-art-deck.pdf');
     refreshExportUI();
-    st.textContent = `Saved to ${saved.where}. PDF: ${out.length} cards on ${sheets} sheet(s)${settings.duplex ? ` (${sheets * 2} pages with backs)` : ''}. Print at 100% / Actual size${settings.duplex ? ', two-sided, flip on long edge' : ''}.`;
+    const hasBacks = out.some(o => o.back);
+    st.textContent = `Saved to ${saved.where}. PDF: ${out.length} cards on ${sheets} sheet(s)${hasBacks ? ' with back pages' : ''}. Print at 100% / Actual size${hasBacks ? ', two-sided, flip on long edge' : ''}.` +
+      (done < total ? ` Note: ${total - done} face(s) had no art yet and printed with a placeholder.` : '');
   } catch (e) {
     st.textContent = 'PDF failed: ' + e.message; st.className = 'status err';
   } finally { $('#buildPdf').disabled = $('#testPdf').disabled = false; }
 }
+async function toFmt(url, { type, q }) {
+  if (url.startsWith(`data:${type}`)) return url;
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
+  return c.toDataURL(type, q);
+}
+const dataToBlob = async url => (await fetch(url)).blob();
+const fileSafe = t => String(t).replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim() || 'card';
+
+// Card images with bleed, one per card (and back), named “Card Name (Artist).png”.
+async function exportBleedZip() {
+  const st = $('#printStatus'); st.className = 'status';
+  if (!deck.length) { st.textContent = 'Check a decklist first.'; st.className = 'status err'; return; }
+  try {
+    const raw = await deckSlots(st);
+    const { default: JSZip } = await import('jszip');
+    const zip = new JSZip(), seen = new Set();
+    for (const sl of raw) {
+      if (seen.has(sl.d.key)) continue; seen.add(sl.d.key);
+      st.textContent = `Adding ${sl.d.card.name}…`;
+      const nm = fileSafe(sl.d.card.faces[0].name);
+      zip.file(`${nm}.png`, await dataToBlob(await addBleed(sl.front, P, { type: 'image/png' })));
+      if (sl.dfcBack) zip.file(`${fileSafe(sl.d.card.faces[1].name)}.png`, await dataToBlob(await addBleed(sl.dfcBack, P, { type: 'image/png' })));
+    }
+    if (raw[0]?.cardBack) zip.file('card back.png', await dataToBlob(await addBleed(raw[0].cardBack, P, { type: 'image/png' })));
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const saved = await saveBlob(blob, 'alt-art-cards-bleed.zip'); refreshExportUI();
+    st.textContent = `Saved ${seen.size} card image(s)${P.bleed ? ` with ${P.bleed} mm bleed` : ' (no bleed — set one in Advanced)'} to ${saved.where}.`;
+  } catch (e) { st.textContent = 'Export failed: ' + e.message; st.className = 'status err'; }
+}
+
+// MPC Autofill order: order.xml + cards/… images. The desktop tool accepts a local file path as
+// the image id, so it uploads these files to MakePlayingCards without any Google Drive.
+async function exportMpcOrder() {
+  const st = $('#printStatus'); st.className = 'status';
+  if (!deck.length) { st.textContent = 'Check a decklist first.'; st.className = 'status err'; return; }
+  try {
+    const raw = await deckSlots(st);
+    if (raw.length > 612) { st.textContent = 'MakePlayingCards orders hold at most 612 cards.'; st.className = 'status err'; return; }
+    const MP = { ...P, bleed: 3.175, bleedType: P.bleedType === 'black' ? 'black' : 'mirror' }; // ⅛ inch, as MPC expects
+    const { default: JSZip } = await import('jszip');
+    const zip = new JSZip(), files = new Map(), fronts = new Map(), backs = new Map();
+    const addImg = async (url, name) => {
+      if (files.has(url)) return files.get(url);
+      let path = `cards/${fileSafe(name)}.png`, n = 2;
+      while ([...files.values()].includes(path)) path = `cards/${fileSafe(name)} ${n++}.png`;
+      zip.file(path, await dataToBlob(await addBleed(url, MP, { type: 'image/png' })));
+      files.set(url, path); return path;
+    };
+    for (let i = 0; i < raw.length; i++) {
+      const sl = raw[i];
+      st.textContent = `Preparing ${i + 1} of ${raw.length}: ${sl.d.card.name}`;
+      const fp = await addImg(sl.front, sl.d.card.faces[0].name);
+      if (!fronts.has(fp)) fronts.set(fp, { name: sl.d.card.faces[0].name, slots: [] }); fronts.get(fp).slots.push(i);
+      if (sl.dfcBack) { const bp = await addImg(sl.dfcBack, sl.d.card.faces[1].name); if (!backs.has(bp)) backs.set(bp, { name: sl.d.card.faces[1].name, slots: [] }); backs.get(bp).slots.push(i); }
+    }
+    const cardBackPath = raw[0].cardBack ? await addImg(raw[0].cardBack, 'card back') : (await addImg(await renderBackURL(), 'card back'));
+    const x = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const cardXml = m => [...m.entries()].map(([path, v]) => `    <card>\n      <id>${x(path)}</id>\n      <sourceType>Local File</sourceType>\n      <slots>${v.slots.join(',')}</slots>\n      <name>${x(path.split('/').pop())}</name>\n      <query>${x(v.name.toLowerCase())}</query>\n    </card>`).join('\n');
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<order>\n  <details>\n    <quantity>${raw.length}</quantity>\n    <stock>(S30) Standard Smooth</stock>\n    <foil>false</foil>\n  </details>\n  <fronts>\n${cardXml(fronts)}\n  </fronts>\n  <backs>\n${cardXml(backs)}\n  </backs>\n  <cardback>${x(cardBackPath)}</cardback>\n</order>\n`;
+    zip.file('order.xml', xml);
+    zip.file('READ ME.txt', `MPC Autofill order made by MTG Alt-Art Deck Studio\n\n1. Unzip this folder.\n2. Put the MPC Autofill desktop tool (autofill.exe / autofill) in this folder.\n3. Run it and pick order.xml. It uploads the images in "cards" to MakePlayingCards and fills your project.\n\nCards: ${raw.length}. Images include a 1/8 inch bleed. Every card is marked as a playtest proxy, not for sale.\n`);
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const saved = await saveBlob(blob, 'alt-art-mpc-order.zip'); refreshExportUI();
+    st.textContent = `Saved an MPC Autofill order (${raw.length} cards, ${files.size} images) to ${saved.where}.`;
+  } catch (e) { st.textContent = 'Export failed: ' + e.message; st.className = 'status err'; }
+}
+$('#exBleedZip').addEventListener('click', exportBleedZip);
+$('#exMpc').addEventListener('click', exportMpcOrder);
 $('#buildPdf').addEventListener('click', () => makePdf());
-$('#testPdf').addEventListener('click', () => makePdf(9));
+$('#testPdf').addEventListener('click', () => makePdf(true));
 
 // ---------- settings tab ----------
+$('#mpcServer').value = settings.mpcServer || '';
+$('#mpcServer').addEventListener('change', e => { settings.mpcServer = e.target.value.trim(); saveSettings(); });
 $('#serverBase').value = settings.serverBase;
 $('#apiKey').value = settings.apiKey;
 $('#token').value = settings.token;

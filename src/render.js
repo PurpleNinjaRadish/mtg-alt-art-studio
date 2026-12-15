@@ -199,6 +199,7 @@ export const DEFAULT_FRAME = {
   // mana & P/T
   manaSize: 44,
   symbolShadow: true,
+  symbolSource: 'scryfall',
   statColor: '#16161a',
   statTextColor: '#fbf7ec',
   // art
@@ -284,7 +285,11 @@ function tokenize(text, reminderItalic) {
   return out;
 }
 
-function layoutText(ctx, tokens, maxW, size, family, weight) {
+// wrap (optional): { y0, ls, ps, narrowY, narrowW } — lines whose bottom passes narrowY
+// (measured from the top of the text area) are limited to narrowW, e.g. beside a P/T box.
+function layoutText(ctx, tokens, maxW, size, family, weight, wrap = null) {
+  let top = wrap ? wrap.y0 : 0;
+  const widthNow = () => (wrap && wrap.narrowY != null && top + size * wrap.ls > wrap.narrowY ? wrap.narrowW : maxW);
   const symD = size * 0.86;
   const font = it => `${it ? 'italic ' : ''}${weight} ${size}px "${family}"`;
   const lines = [[]];
@@ -293,14 +298,14 @@ function layoutText(ctx, tokens, maxW, size, family, weight) {
   const spaceW = ctx.measureText(' ').width;
   let pendingSpace = false;
   for (const tk of tokens) {
-    if (tk.t === 'br') { lines.push({ br: true }); lines.push([]); x = 0; pendingSpace = false; continue; }
+    if (tk.t === 'br') { lines.push({ br: true }); lines.push([]); x = 0; pendingSpace = false; if (wrap) top += size * wrap.ls + size * wrap.ps; continue; }
     if (tk.t === 'sp') { pendingSpace = true; continue; }
     let w;
     if (tk.t === 'sym') w = symD + size * 0.04;
     else w = tk.segs.reduce((acc, sg) => (ctx.font = font(sg.italic), acc + ctx.measureText(sg.v).width), 0);
     const add = (pendingSpace && x > 0 ? spaceW : 0) + w;
     let line = lines[lines.length - 1];
-    if (x + add > maxW && x > 0) { line = []; lines.push(line); x = 0; }
+    if (x + add > widthNow() && x > 0) { line = []; lines.push(line); x = 0; if (wrap) top += size * wrap.ls; }
     else if (pendingSpace && x > 0) x += spaceW;
     line.push({ ...tk, x, w });
     x += w;
@@ -348,25 +353,39 @@ export function fitLine(ctx, text, maxW, start, family, weight, min = 16) {
 }
 
 // Fit rules + flavor text into a box. Returns { size, layout, flayout, h }.
-export function fitRules(ctx, face, f, textW, maxH, reserve) {
+// opts: { narrowY, narrowW } wrap lines beside a box in the corner; { center } centre the
+// text block vertically; { maxSize } start size (default f.textSize).
+export function fitRules(ctx, face, f, textW, maxH, reserve, opts = {}) {
   const bw = bodyWeight(f.bodyFont);
   const rules = f.showReminder ? (face.oracle_text || '') : String(face.oracle_text || '').replace(/\s*\([^()]*\)/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
   const tokens = tokenize(rules, f.reminderItalic);
   const flavor = f.showFlavor && face.flavor_text
     ? tokenize(face.flavor_text, false).map(t => t.t === 'word' ? { ...t, segs: t.segs.map(sg => ({ ...sg, italic: true })) } : t) : null;
-  let size = f.textSize, layout, flayout = null, h = 0;
-  for (; size >= 14; size -= 1) {
-    layout = layoutText(ctx, tokens, textW, size, f.bodyFont, bw);
-    h = measureBlock(layout, size, f.lineSpacing, f.paraSpacing);
-    flayout = null;
+  const ps = f.paraSpacing ?? 0.32;
+  const useWrap = opts.narrowY != null;
+  const mk = y0 => (useWrap ? { y0, ls: f.lineSpacing, ps, narrowY: opts.narrowY, narrowW: opts.narrowW } : null);
+  const build = (size, y0) => {
+    const layout = layoutText(ctx, tokens, textW, size, f.bodyFont, bw, mk(y0));
+    let h = measureBlock(layout, size, f.lineSpacing, ps), flayout = null;
     if (flavor && size >= Math.min(25, f.textSize * 0.75)) {
-      const fl = layoutText(ctx, flavor, textW, size * 0.92, f.bodyFont, bw);
-      const fh = measureBlock(fl, size * 0.92, f.lineSpacing, f.paraSpacing) + size * 0.7;
-      if (h + fh + reserve <= maxH) { flayout = fl; h += fh; }
+      const fs = size * 0.92;
+      const fl = layoutText(ctx, flavor, textW, fs, f.bodyFont, bw, useWrap ? { ...mk(y0 + h + size * 0.7), } : null);
+      const fh = measureBlock(fl, fs, f.lineSpacing, ps) + size * 0.7;
+      if (h + fh + reserve <= maxH - y0) { flayout = fl; h += fh; }
     }
-    if (h + reserve <= maxH) break;
+    return { layout, flayout, h };
+  };
+  let size = Math.round(opts.maxSize || f.textSize), r;
+  for (; size >= 14; size -= 1) { r = build(size, 0); if (r.h + reserve <= maxH) break; }
+  let offset = 0;
+  if (opts.center) {
+    const off = Math.floor((maxH - reserve - r.h) / 2);
+    if (off > 2) {
+      const r2 = build(size, off);
+      if (r2.h + off + reserve <= maxH && (!!r2.flayout === !!r.flayout)) { r = r2; offset = off; }
+    }
   }
-  return { size, layout, flayout, h };
+  return { size, layout: r.layout, flayout: r.flayout, h: r.h, offset };
 }
 
 export function drawRules(ctx, fit, x, y, w, ink, accent, f) {
@@ -477,6 +496,7 @@ function titleText(ctx, f, text, x, y, color, effect, accent) {
 // ---------- full card ----------
 export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame = {} }) {
   const f = { ...DEFAULT_FRAME, ...frame };
+  symbolOpts.source = f.symbolSource || 'scryfall';
   await loadSymbols();
   symbolOpts.shadow = f.symbolShadow;
   canvas.width = W; canvas.height = H;

@@ -12,9 +12,12 @@ const KEY = process.env.GEMINI_API_KEY || '';
 const OPENAI_KEY = process.env.OPENAI_API_KEY || '';
 const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || '';
 const TOKEN = process.env.STUDIO_TOKEN || '';            // optional access code
+const MPC_SERVER = (process.env.MPC_SERVER || '').replace(/\/+$/, ''); // an MPC Autofill backend, e.g. your own
+// hosts the image fetcher may read from (card images for the web version, which can't fetch them itself)
+const IMG_HOSTS = /^(cards\.scryfall\.io|svgs\.scryfall\.io|drive\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 const MAX_BODY = 25 * 1024 * 1024;
 const RATE = +process.env.RATE_PER_MIN || 30;            // image requests per minute per IP
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const MODEL_OK = /^gemini-[a-z0-9.\-]*(image|nano-banana)[a-z0-9.\-]*$/;
 
 const MIME = {
@@ -112,7 +115,34 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/api/')) {
     cors(res);
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, tokenRequired: !!TOKEN });
+    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, mpc: !!MPC_SERVER, tokenRequired: !!TOKEN });
+    // MPC Autofill search, passed to the backend set in MPC_SERVER
+    const mp = pathname.match(/^\/api\/mpc\/(editorSearch|cards|sources)$/);
+    if (mp) {
+      if (!MPC_SERVER) return json(res, 503, { error: { message: 'MPC_SERVER is not set on the server.' } });
+      if (TOKEN && req.headers['x-studio-token'] !== TOKEN) return json(res, 401, { error: { message: 'Wrong or missing server access code.' } });
+      try {
+        const body = req.method === 'POST' ? await readBody(req) : undefined;
+        const r = await fetch(`${MPC_SERVER}/2/${mp[1]}/`, { method: req.method, headers: body ? { 'Content-Type': 'application/json' } : {}, body });
+        res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') || 'application/json' });
+        return res.end(Buffer.from(await r.arrayBuffer()));
+      } catch (e) { return json(res, 502, { error: { message: 'Could not reach the MPC Autofill server: ' + e.message } }); }
+    }
+    // card / symbol images from a short list of hosts
+    if (pathname === '/api/img' && req.method === 'GET') {
+      let u;
+      try { u = new URL(new URL(req.url, 'http://x').searchParams.get('u') || ''); } catch { return json(res, 400, { error: { message: 'Bad image address' } }); }
+      if (u.protocol !== 'https:' || !IMG_HOSTS.test(u.hostname)) return json(res, 403, { error: { message: 'That image host is not allowed.' } });
+      try {
+        const r = await fetch(u, { redirect: 'follow' });
+        const fin = new URL(r.url);
+        if (!IMG_HOSTS.test(fin.hostname)) return json(res, 403, { error: { message: 'Redirected to a host that is not allowed.' } });
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length > 40 * 1024 * 1024) return json(res, 413, { error: { message: 'Image too large' } });
+        res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') || 'application/octet-stream', 'Cache-Control': 'public, max-age=86400' });
+        return res.end(buf);
+      } catch (e) { return json(res, 502, { error: { message: 'Could not fetch the image: ' + e.message } }); }
+    }
     // Batch API passthrough (create / check / cancel batch jobs) with the server's Gemini key
     const gb = pathname.match(/^\/api\/gemini-v1beta\/((?:models\/[^/]+:batchGenerateContent)|(?:batches\/[A-Za-z0-9_-]+(?::cancel)?))$/);
     if (gb && (req.method === 'POST' || req.method === 'GET')) {
@@ -135,4 +165,4 @@ const server = http.createServer(async (req, res) => {
   return serveStatic(req, res, pathname);
 });
 
-server.listen(PORT, () => console.log(`Alt-Art Studio on :${PORT} · keys: Gemini ${KEY ? '✓' : '–'} OpenAI ${OPENAI_KEY ? '✓' : '–'} OpenRouter ${OPENROUTER_KEY ? '✓' : '–'}${TOKEN ? ' · access code on' : ''}`));
+server.listen(PORT, () => console.log(`Alt-Art Studio on :${PORT}${MPC_SERVER ? ' · MPC Autofill ✓' : ''} · keys: Gemini ${KEY ? '✓' : '–'} OpenAI ${OPENAI_KEY ? '✓' : '–'} OpenRouter ${OPENROUTER_KEY ? '✓' : '–'}${TOKEN ? ' · access code on' : ''}`));

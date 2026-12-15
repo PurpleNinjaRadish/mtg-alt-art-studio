@@ -10,6 +10,7 @@
 <body>
   <header class="top">
     <div class="brand"><span class="logo">✦</span> Alt-Art Deck Studio</div>
+    <label class="mode-switch" title="Show fine-tuning controls"><input type="checkbox" id="advMode" /> <span>Advanced</span></label>
     <div id="conn" class="conn" title="Art generation connection">…</div>
   </header>
   <nav class="tabs" role="tablist">
@@ -46,7 +47,7 @@
           <label class="file btn primary">Choose PDF or images<input type="file" id="cvFiles" accept="application/pdf,.pdf,image/*" multiple hidden /></label>
           <span id="cvFileNames" class="hint small"></span>
         </div>
-        <div class="row nums">
+        <div class="row nums adv">
           <label class="lbl">Rows <select id="cvRows"><option value="0">Auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
           <label class="lbl">Columns <select id="cvCols"><option value="0">Auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
           <label class="lbl">Trim bleed (mm per side) <select id="cvBleed"><option value="0">None</option><option value="1">1 mm</option><option value="2">2 mm</option><option value="3.05">MPC bleed (≈3 mm)</option><option value="3.175">⅛ inch (3.2 mm)</option></select></label>
@@ -55,7 +56,7 @@
         </div>
         <div class="row">
           <button id="cvSplit" class="btn primary" disabled>Split into cards</button>
-          <label class="check"><input type="checkbox" id="cvAutoRead" checked /> Read &amp; match automatically</label>
+          <label class="check adv"><input type="checkbox" id="cvAutoRead" checked /> Read &amp; match automatically</label>
         </div>
         <div id="cvPages" class="cv-pages"></div>
       </div>
@@ -70,15 +71,15 @@
         <button id="cvClear" class="btn ghost danger">Clear</button>
       </div>
       <div class="row cv-opts">
-        <span class="hint small">When comparing with Scryfall:</span>
-        <label class="check"><input type="checkbox" id="cvIgnoreFlavor" /> Ignore flavor text</label>
-        <label class="check"><input type="checkbox" id="cvIgnoreReminder" /> Ignore reminder text (in parentheses)</label>
+        <span class="hint small adv">When comparing with Scryfall:</span>
+        <label class="check adv"><input type="checkbox" id="cvIgnoreFlavor" /> Ignore flavor text</label>
+        <label class="check adv"><input type="checkbox" id="cvIgnoreReminder" /> Ignore reminder text (in parentheses)</label>
         <label class="check"><input type="checkbox" id="cvPatchAuto" /> Auto-apply my patch style</label>
         <label class="check"><input type="checkbox" id="cvPatchReminder" /> Patched cards: write reminder text</label>
         <label class="check"><input type="checkbox" id="cvPatchFlavor" /> Patched cards: write flavor text</label>
       </div>
       <div class="row cv-opts">
-        <label class="check" title="Gemini Batch API: half price, results usually within minutes (up to 24 h)"><input type="checkbox" class="useBatch" /> AI fixes at half price (batch)</label>
+        <label class="check adv" title="Gemini Batch API: half price, results usually within minutes (up to 24 h)"><input type="checkbox" class="useBatch" /> AI fixes at half price (batch)</label>
         <label class="lbl inline">Text that doesn't match →
           <select id="cvMismatchMode"><option value="patch">Patch text (keep frame)</option><option value="rebuild">Rebuild with Scryfall text</option><option value="aifix">AI fix (uses credits)</option></select></label>
       </div>
@@ -145,7 +146,8 @@
         <div class="row">
           <button id="genMissing" class="btn primary">Generate missing art</button>
           <button id="genStop" class="btn ghost" hidden>Stop</button>
-          <label class="check">Parallel <select id="concurrency"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+          <button id="checkImages" class="btn ghost" title="Compare the text on every card that prints from an image with Scryfall">Check card text</button>
+          <label class="check adv">Parallel <select id="concurrency"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
           <label class="check" title="Gemini Batch API: half price, results usually within minutes (up to 24 h)"><input type="checkbox" class="useBatch" /> Half price (batch)</label>
         </div>
       </div>
@@ -177,6 +179,8 @@
           <div class="row" id="fPresets"></div>
           <div class="row" id="fUserPresets"></div>
 
+          <p class="hint small simple-only">Pick a preset. Switch on <strong>Advanced</strong> (top right) to fine-tune every part of the frame.</p>
+          <div class="adv">
           <details open><summary>Layout &amp; border</summary>
             <label class="lbl">Layout
               <select data-k="layout">
@@ -260,6 +264,7 @@
           <details><summary>Mana, P/T &amp; footer</summary>
             <div class="grid2">
               <label class="lbl">Mana symbol size <input type="range" data-k="manaSize" min="32" max="56" step="1" /></label>
+              <label class="lbl">Mana symbols <select data-k="symbolSource"><option value="scryfall">Scryfall symbols (downloaded once)</option><option value="mana">Built-in symbols (offline)</option></select></label>
               <label class="check"><input type="checkbox" data-k="symbolShadow" /> Symbol drop shadow</label>
               <label class="lbl">P/T box color <input type="color" data-k="statColor" /></label>
               <label class="lbl">P/T text color <input type="color" data-k="statTextColor" /></label>
@@ -284,6 +289,7 @@
             </div>
             <div id="fFontList" class="row"></div>
           </details>
+          </div>
 
           <div class="row"><button id="fReset" class="btn ghost">Reset to default</button></div>
         </div>
@@ -292,36 +298,67 @@
 
     <!-- PRINT -->
     <section id="tab-print" class="tab">
-      <h2>Print sheet</h2>
-      <p class="hint">US Letter, 3×3 cards at 63×88 mm, 300 DPI art. Print at 100% / “Actual size”.</p>
-      <div class="opts">
-        <label class="check"><input type="checkbox" id="duplex" checked /> Duplex back pages (mirrored for long-edge flip)</label>
-        <label class="lbl">Backs
-          <select id="backMode">
-            <option value="all">Card back on every card (double-faced cards get their back face)</option>
-            <option value="dfc">Only double-faced cards (others blank)</option>
-          </select>
-        </label>
-        <div class="row">
-          <div id="backPreview" class="back-preview"></div>
-          <div>
-            <label class="file btn ghost">Custom card back<input type="file" id="backFile" accept="image/*" hidden /></label>
-            <button id="backClear" class="btn ghost">Use default back</button>
+      <h2>Print &amp; export</h2>
+      <div class="print-wrap">
+        <div class="print-preview"><div id="pPreview"></div><p id="pSummary" class="hint small"></p></div>
+        <div class="print-controls">
+          <label class="lbl">Print preset
+            <select id="pPreset"></select></label>
+          <p class="hint small">Your last settings are kept automatically. Print at 100% / “Actual size”.</p>
+          <div class="row">
+            <div id="backPreview" class="back-preview"></div>
+            <div>
+              <label class="lbl">Card backs
+                <select id="pBackMode"><option value="all">Card back on every card</option><option value="dfc">Only double-faced cards</option><option value="none">No backs</option></select></label>
+              <label class="file btn ghost">Custom card back<input type="file" id="backFile" accept="image/*" hidden /></label>
+              <button id="backClear" class="btn ghost">Use default back</button>
+            </div>
           </div>
+
+          <div class="adv card-box" id="pAdvanced">
+            <div class="grid2">
+              <label class="lbl">Page <select data-p="page"><option value="letter">US Letter</option><option value="a4">A4</option><option value="legal">US Legal</option><option value="tabloid">Tabloid / Ledger</option><option value="a3">A3</option><option value="custom">Custom size</option></select></label>
+              <label class="lbl">Orientation <select data-p="orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
+              <label class="lbl p-custom">Page width (mm)<input type="number" data-p="pageW" step="0.1" min="50" /></label>
+              <label class="lbl p-custom">Page height (mm)<input type="number" data-p="pageH" step="0.1" min="50" /></label>
+              <label class="lbl">Columns <select data-p="cols"><option value="0">As many as fit</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+              <label class="lbl">Rows <select data-p="rows"><option value="0">As many as fit</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+              <label class="lbl">Card width (mm)<input type="number" data-p="cardW" step="0.1" min="30" /></label>
+              <label class="lbl">Card height (mm)<input type="number" data-p="cardH" step="0.1" min="30" /></label>
+              <label class="lbl">Size correction (%)<input type="number" data-p="scale" step="0.1" min="90" max="110" /></label>
+              <label class="lbl">Page margin (mm)<input type="number" data-p="margin" step="0.5" min="0" /></label>
+              <label class="lbl">Bleed per side (mm)<input type="number" data-p="bleed" step="0.25" min="0" max="5" /></label>
+              <label class="lbl">Bleed fill <select data-p="bleedType"><option value="mirror">Mirror the card edge</option><option value="extend">Stretch the edge pixels</option><option value="black">Black</option></select></label>
+              <label class="lbl">Gap between cards (mm)<input type="number" data-p="gap" step="0.5" min="0" max="10" /></label>
+              <label class="lbl">Cut guides <select data-p="marks"><option value="corners">Corner crop marks</option><option value="lines">Full cut lines</option><option value="none">None</option></select></label>
+              <label class="lbl">Guide color <input type="color" data-p="guideColor" /></label>
+              <label class="lbl">Guide width (mm)<input type="number" data-p="guideWidth" step="0.05" min="0.05" max="1" /></label>
+              <label class="lbl">Back shift X (mm)<input type="number" data-p="offX" step="0.1" /></label>
+              <label class="lbl">Back shift Y (mm)<input type="number" data-p="offY" step="0.1" /></label>
+              <label class="lbl">Image quality <select data-p="quality"><option value="high">High (JPEG, smaller file)</option><option value="max">Maximum (PNG, large file)</option></select></label>
+            </div>
+            <p class="hint small">If backs print slightly off, measure the shift on a test sheet and enter it above. Size correction fixes printers that shrink or stretch the page.</p>
+            <div class="row">
+              <button id="pSave" class="btn ghost">Save as preset</button>
+              <button id="pDelete" class="btn ghost danger">Delete preset</button>
+              <button id="pExport" class="btn ghost">Export presets</button>
+              <label class="file btn ghost">Import<input type="file" id="pImport" accept=".json,application/json" hidden /></label>
+            </div>
+          </div>
+
+          <div class="row">
+            <button id="buildPdf" class="btn primary">Build PDF</button>
+            <button id="testPdf" class="btn ghost">Test sheet (first page)</button>
+          </div>
+          <h3>Other exports</h3>
+          <div class="row">
+            <button id="exBleedZip" class="btn">Card images with bleed (ZIP)</button>
+            <button id="exMpc" class="btn">MPC Autofill order (ZIP)</button>
+          </div>
+          <p class="hint small">Card images use this preset’s bleed (MakePlayingCards wants ⅛ inch = 3.2 mm). The MPC Autofill ZIP holds an order file plus your card images; unzip it and open the order with the MPC Autofill desktop tool to upload to MakePlayingCards.</p>
+          <div id="printStatus" class="status"></div>
         </div>
-        <label class="check"><input type="checkbox" id="marks" checked /> Corner crop marks</label>
-        <div class="row nums">
-          <label class="lbl">Gap between cards (mm)<input type="number" id="gap" min="0" max="3" step="0.5" value="0" /></label>
-          <label class="lbl">Back shift X (mm)<input type="number" id="offX" step="0.1" value="0" /></label>
-          <label class="lbl">Back shift Y (mm)<input type="number" id="offY" step="0.1" value="0" /></label>
-        </div>
-        <p class="hint small">If backs print slightly off, measure the shift on a test sheet and enter it above.</p>
       </div>
-      <div class="row">
-        <button id="buildPdf" class="btn primary">Build PDF</button>
-        <button id="testPdf" class="btn ghost">Test sheet (first 9)</button>
-      </div>
-      <div id="printStatus" class="status"></div>
     </section>
 
     <!-- SETTINGS -->
@@ -344,10 +381,14 @@
       <label class="lbl">OpenRouter key (filled in automatically when you sign in)
         <input type="password" id="openrouterKey" autocomplete="off" placeholder="sk-or-…" />
       </label>
+      <label class="lbl">MPC Autofill server (for finding card art)
+        <input type="url" id="mpcServer" placeholder="https://… — the address of an MPC Autofill backend, e.g. your own" autocomplete="off" />
+      </label>
+      <p class="hint small">Used by the Android app. In a browser, set MPC_SERVER on the Docker server instead (browsers block direct requests).</p>
       <div class="card-box export-box">
         <h3>AI spending</h3>
         <div id="spendBox" class="where"></div>
-        <div class="grid2">
+        <div class="grid2 adv">
           <label class="lbl">Monthly budget (USD)
             <input type="number" id="aiBudget" min="0" step="1" /></label>
           <label class="lbl">Image size from the AI
@@ -415,6 +456,23 @@
           <button id="vFlip" class="btn ghost" hidden>Show other face</button>
           <button id="vPng" class="btn ghost">Save PNG</button>
         </div>
+        <details id="vFind" class="pt-sec">
+          <summary>Find art for this card</summary>
+          <div class="row tight">
+            <select id="vSrc"><option value="scryfall">Scryfall printings</option><option value="mpc">MPC Autofill</option></select>
+            <button id="vFindGo" class="btn">Search</button>
+          </div>
+          <div id="vResults" class="find-grid"></div>
+          <div id="vPick" class="find-pick" hidden>
+            <img id="vPickImg" alt="Chosen image" />
+            <p id="vPickInfo" class="hint small"></p>
+            <div class="row">
+              <button id="vUseCard" class="btn primary">Use this whole card</button>
+              <button id="vUseArt" class="btn">Use its art in my frame</button>
+            </div>
+          </div>
+        </details>
+        <button id="vCheck" class="btn ghost" hidden>Check this card’s text</button>
         <div id="vStatus" class="status"></div>
         <button id="vClose" class="btn back-btn">← Back to cards</button>
       </div>
@@ -457,7 +515,7 @@
               <label class="check"><input type="checkbox" id="cvvPShow" checked /> Show areas</label>
               <button id="cvvPAuto" class="btn ghost">Auto-detect again</button>
             </div>
-            <div class="grid2 patch-sliders">
+            <div class="grid2 patch-sliders adv">
               <label class="lbl">Left <span class="val" id="vPl"></span><input type="range" id="cvvPl" min="0" max="50" step="0.5" /></label>
               <label class="lbl">Right <span class="val" id="vPr"></span><input type="range" id="cvvPr" min="50" max="100" step="0.5" /></label>
               <label class="lbl">Top <span class="val" id="vPt"></span><input type="range" id="cvvPt" min="40" max="95" step="0.5" /></label>
@@ -480,18 +538,18 @@
             <details id="cvvPStyle" class="pt-sec" open>
               <summary>Font, size and text box <span id="cvvPStyleTag" class="badge"></span></summary>
               <div class="grid2">
-                <label class="lbl">Name font <select class="pfont" data-k="titleFont"></select></label>
-                <label class="lbl">Type line font <select class="pfont" data-k="typeFont"></select></label>
-                <label class="lbl">Rules font <select class="pfont" data-k="bodyFont"></select></label>
+                <label class="lbl adv">Name font <select class="pfont" data-k="titleFont"></select></label>
+                <label class="lbl adv">Type line font <select class="pfont" data-k="typeFont"></select></label>
+                <label class="lbl adv">Rules font <select class="pfont" data-k="bodyFont"></select></label>
                 <label class="lbl">Rules size
-                  <select id="cvvSFit"><option value="fit">Shrink to fit</option><option value="fill">Fill the text box</option></select></label>
-                <label class="lbl">Max rules size <span class="val" id="vSText"></span><input type="range" id="cvvSText" min="0" max="64" step="1" /></label>
-                <label class="lbl">Line spacing <span class="val" id="vSLine"></span><input type="range" id="cvvSLine" min="0" max="1.6" step="0.02" /></label>
-                <label class="lbl">Name size <span class="val" id="vSName"></span><input type="range" id="cvvSName" min="0" max="64" step="1" /></label>
-                <label class="lbl">Type size <span class="val" id="vSType"></span><input type="range" id="cvvSType" min="0" max="56" step="1" /></label>
-                <label class="lbl">Align <select id="cvvSAlign"><option value="">Card style</option><option value="left">Left</option><option value="center">Center</option></select></label>
-                <label class="lbl">Text color <span class="row tight"><select id="cvvSColorMode"><option value="">Match card</option><option value="mine">My color</option></select><input type="color" id="cvvSColor" value="#1d1a14" /></span></label>
-                <label class="lbl">Text box background <span class="row tight"><select id="cvvSFill"><option value="keep">Keep original texture</option><option value="auto">Fill with the card’s color</option><option value="color">Fill with my color</option></select><input type="color" id="cvvSFillColor" value="#efe6cf" /></span></label>
+                  <select id="cvvSFit"><option value="auto">Normal card size</option><option value="fill">Fill the text box</option></select></label>
+                <label class="lbl adv">Max rules size <span class="val" id="vSText"></span><input type="range" id="cvvSText" min="0" max="64" step="1" /></label>
+                <label class="lbl adv">Line spacing <span class="val" id="vSLine"></span><input type="range" id="cvvSLine" min="0" max="1.6" step="0.02" /></label>
+                <label class="lbl adv">Name size <span class="val" id="vSName"></span><input type="range" id="cvvSName" min="0" max="64" step="1" /></label>
+                <label class="lbl adv">Type size <span class="val" id="vSType"></span><input type="range" id="cvvSType" min="0" max="56" step="1" /></label>
+                <label class="lbl adv">Align <select id="cvvSAlign"><option value="">Card style</option><option value="left">Left</option><option value="center">Center</option></select></label>
+                <label class="lbl adv">Text color <span class="row tight"><select id="cvvSColorMode"><option value="">Auto (black or white)</option><option value="match">Match the card</option><option value="mine">My color</option></select><input type="color" id="cvvSColor" value="#1d1a14" /></span></label>
+                <label class="lbl">Text box background <span class="row tight"><select id="cvvSFill"><option value="auto">Blank out (card’s color)</option><option value="color">Blank out (my color)</option><option value="keep">Keep original texture</option></select><input type="color" id="cvvSFillColor" value="#efe6cf" /></span></label>
               </div>
               <div class="row">
                 <button id="cvvSSave" class="btn ghost">Save as my style</button>

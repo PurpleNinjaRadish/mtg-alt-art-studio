@@ -9,5 +9,6 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       STUDIO_TOKEN: ${STUDIO_TOKEN:-}
+      MPC_SERVER: ${MPC_SERVER:-}
       RATE_PER_MIN: ${RATE_PER_MIN:-30}
     restart: unless-stopped

@@ -3,6 +3,7 @@
 // with Scryfall's exact text, printed on the card's own bar and text-box colours.
 import { W, H, DEFAULT_FRAME, fitLine, fitRules, drawRules, rr } from './render.js';
 import { titleWeight, loadFonts } from './fonts.js';
+import { loadSymbols, symbolOpts } from './symbols.js';
 import { matchFrame } from './frameMatch.js';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -137,7 +138,7 @@ export function measureRegions(canvas, { hasStat = false, override = null } = {}
 
 // Erase the old letters inside a region but keep the paper/bar texture: every "ink" pixel
 // (far from the local background colour) is replaced by the nearest background pixel.
-function erasePatch(ctx, r, color, inset, exclude, { leftTextOnly = false } = {}) {
+function erasePatch(ctx, r, color, inset, exclude, { leftTextOnly = false, solid = false } = {}) {
   const x0 = Math.max(0, Math.round(r.x + inset)), y0 = Math.max(0, Math.round(r.y + inset));
   const w = Math.min(W - x0, Math.round(r.w - inset * 2)), h = Math.min(H - y0, Math.round(r.h - inset * 2));
   if (w < 8 || h < 8) return;
@@ -162,6 +163,18 @@ function erasePatch(ctx, r, color, inset, exclude, { leftTextOnly = false } = {}
     }
     const stop = end < 0 ? -1 : end + 4;
     for (let y = 0; y < h; y++) for (let x = stop + 1; x < w; x++) if (ink[y * w + x] === 1) ink[y * w + x] = 2;
+    if (solid) var solidLimit = stop < 0 ? -1 : Math.min(w - 1, stop + 6);
+  }
+  // blank out: paint the whole area (left text part for bars) in one flat colour
+  if (solid) {
+    const lim = leftTextOnly ? solidLimit : w - 1;
+    if (lim < 0) return;
+    for (let y = 0; y < h; y++) for (let x = 0; x <= lim; x++) {
+      const p = y * w + x; if (ink[p] === 2) continue;
+      a[p * 4] = color[0]; a[p * 4 + 1] = color[1]; a[p * 4 + 2] = color[2];
+    }
+    ctx.putImageData(img, x0, y0);
+    return;
   }
   // grow the ink mask by 2 px to catch anti-aliased edges
   const grow = new Uint8Array(ink);
@@ -206,9 +219,9 @@ function erasePatch(ctx, r, color, inset, exclude, { leftTextOnly = false } = {}
 export const PATCH_BASE = {
   titleFont: '', typeFont: '', bodyFont: '',
   nameSize: 0, typeSize: 0, textSize: 0,   // 0 = automatic
-  fit: 'fit',                              // fit = shrink if needed · fill = as big as fits the box
-  color: '', align: '', lineSpacing: 0,
-  fill: 'keep', fillColor: '#efe6cf',      // keep = keep the box texture · auto = solid detected colour · color = my colour
+  fit: 'auto',                             // auto = normal card size, shrink if needed · fill = as big as fits the box
+  color: '', align: '', lineSpacing: 0,   // color: '' = black or white, whichever reads best · 'match' = like the card · #hex
+  fill: 'auto', fillColor: '#efe6cf',      // auto = blank out in the card's colour · color = my colour · keep = keep the box texture
   reminder: null, flavor: null,            // null = Frame tab setting
 };
 
@@ -234,8 +247,10 @@ export async function patchText(source, face0, frame = {}, { override = null, na
   if (st.lineSpacing) f.lineSpacing = st.lineSpacing;
   f.showReminder = true; f.showFlavor = true;             // patchFace already removed what's hidden
   const face = patchFace(face0, text, st, frame);
-  if (st.fit === 'fill') f.textSize = 72; else if (st.textSize) f.textSize = st.textSize;
   await loadFonts(f.titleFont, f.bodyFont, f.typeFont === 'same' ? f.titleFont : f.typeFont);
+  symbolOpts.source = f.symbolSource || 'scryfall';
+  await loadSymbols();
+  symbolOpts.shadow = f.symbolShadow;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(source, 0, 0, W, H);
@@ -243,40 +258,41 @@ export async function patchText(source, face0, frame = {}, { override = null, na
   const done = [];
 
   const tw = titleWeight(f.titleFont);
-  const titleRGB = hexToRgb(m.values.titleColor), textHex = st.color || m.values.textColor;
+  const titleRGB = hexToRgb(m.values.titleColor);
+  const lum = c => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+  const contrast = bg => (lum(bg) > 0.5 ? '#0b0a09' : '#f8f5ee');           // dark, crisp text
+  const inkFor = (bg, matchHex) => (st.color === 'match' ? matchHex : st.color || contrast(bg));
+  const solid = st.fill !== 'keep';
 
   if (m.name && doName) {
-    erasePatch(ctx, m.name, hexToRgb(m.values.barColor), 4, null, { leftTextOnly: true });
+    erasePatch(ctx, m.name, hexToRgb(m.values.barColor), 4, null, { leftTextOnly: true, solid });
     const size = fitLine(ctx, face.name, m.name.w - 30, st.nameSize || Math.min(f.titleSize, Math.round(m.name.h * 0.58)), f.titleFont, tw);
-    ctx.fillStyle = `rgb(${titleRGB.join(',')})`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = inkFor(hexToRgb(m.values.barColor), `rgb(${titleRGB.join(',')})`); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.font = `${tw} ${size}px "${f.titleFont}"`;
     ctx.fillText(face.name, m.name.x + 14, m.name.y + m.name.h / 2 + 2);
     done.push('name');
   }
   if (m.type && doType) {
-    erasePatch(ctx, m.type, m.type.color, 4, null, { leftTextOnly: true });
+    erasePatch(ctx, m.type, m.type.color, 4, null, { leftTextOnly: true, solid });
     const yFont = f.typeFont === 'same' ? f.titleFont : f.typeFont, yw = titleWeight(yFont);
     const size = fitLine(ctx, face.type_line, m.type.w - 30, st.typeSize || Math.min(f.typeSize, Math.round(m.type.h * 0.56)), yFont, yw);
     const ink = dist(m.type.color, titleRGB) > 90 ? titleRGB : (m.type.color[0] + m.type.color[1] + m.type.color[2] > 380 ? [20, 18, 16] : [246, 242, 232]);
-    ctx.fillStyle = `rgb(${ink.join(',')})`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = inkFor(m.type.color, `rgb(${ink.join(',')})`); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.font = `${yw} ${size}px "${yFont}"`;
     ctx.fillText(face.type_line, m.type.x + 14, m.type.y + m.type.h / 2 + 2);
     done.push('type line');
   }
   if (m.box) {
-    if (st.fill === 'keep') erasePatch(ctx, m.box, hexToRgb(m.values.boxColor), 5, m.pt);
-    else {
-      // solid fill of the whole text box, keeping the P/T box as it was
-      const keep = m.pt ? ctx.getImageData(Math.round(m.pt.x), Math.round(m.pt.y), Math.round(m.pt.w), Math.round(m.pt.h)) : null;
-      ctx.save(); rr(ctx, m.box.x + 3, m.box.y + 3, m.box.w - 6, m.box.h - 6, 6);
-      ctx.fillStyle = st.fill === 'color' ? st.fillColor : m.values.boxColor; ctx.fill(); ctx.restore();
-      if (keep) ctx.putImageData(keep, Math.round(m.pt.x), Math.round(m.pt.y));
-    }
-    const pad = 18;
-    const usableH = (m.pt ? Math.max(m.box.h * 0.55, m.pt.y - m.box.y + 6) : m.box.h) - pad * 2;
-    const fit = fitRules(ctx, face, { ...f, textColor: textHex }, m.box.w - pad * 2, usableH, 0);
-    const top = m.box.y + pad + Math.max(0, (usableH - fit.h) / 2) * (st.fit === 'fill' ? 1 : 0.4);
-    drawRules(ctx, fit, m.box.x + pad, top, m.box.w - pad * 2, textHex, m.values.accent, f);
+    const boxRGB = st.fill === 'color' ? hexToRgb(st.fillColor) : hexToRgb(m.values.boxColor);
+    erasePatch(ctx, m.box, boxRGB, 4, m.pt, { solid });
+    const textHex = inkFor(boxRGB, m.values.textColor);
+    const pad = 14, tx = m.box.x + pad, ty = m.box.y + pad, tw2 = m.box.w - pad * 2, th2 = m.box.h - pad * 2;
+    // wrap the last lines beside the P/T box instead of shrinking everything
+    const wrap = m.pt && m.pt.y < m.box.y + m.box.h - 4
+      ? { narrowY: m.pt.y - ty - 2, narrowW: Math.max(tw2 * 0.45, m.pt.x - tx - 8) } : {};
+    const maxSize = st.fit === 'fill' ? 64 : (st.textSize || Math.max(f.textSize, 40));
+    const fit = fitRules(ctx, face, { ...f, textColor: textHex }, tw2, th2, 0, { ...wrap, center: true, maxSize });
+    drawRules(ctx, fit, tx, ty + fit.offset, tw2, textHex, m.values.accent, f);
     done.push('rules text');
   }
   const ok = done.includes('rules text');
