@@ -172,7 +172,13 @@ export const DEFAULT_FRAME = {
   titleAlign: 'left',         // left | center
   titleCase: 'normal',        // normal | upper
   titleTracking: 0,           // letter spacing in px
-  titleEffect: 'none',        // none | shadow | glow | outline
+  titleEffect: 'none',        // none | shadow | glow | outline | outline-shadow
+  titleFxColor: 'auto', titleFxWidth: 2.5,     // effect colour (auto: black, or the outline colour for glow) · width / strength in px
+  typeEffect: 'auto',         // auto = like the name · none | shadow | glow | outline | outline-shadow
+  typeFxColor: 'auto', typeFxWidth: 2,
+  rulesEffect: 'auto',        // auto = soft shadow only when the text sits on the art
+  rulesFxColor: 'auto', rulesFxWidth: 1.5,
+  statEffect: 'none', statFxColor: 'auto', statFxWidth: 2,
   // type line
   typeFont: 'same',
   typeSize: 32,
@@ -345,6 +351,7 @@ function drawLayout(ctx, layout, x, y, size, ink, ls, align, maxW, ps = 0.32) {
         let ox = ox0 + tk.x;
         for (const sg of tk.segs) {
           ctx.font = layout.font(sg.italic); ctx.fillStyle = ink;
+          if (layoutFx) { ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; fxText(ctx, sg.v, ox, base, ink, layoutFx.fx, layoutFx.accent); ox += ctx.measureText(sg.v).width; continue; }
           ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
           ctx.fillText(sg.v, ox, base);
           ox += ctx.measureText(sg.v).width;
@@ -453,6 +460,11 @@ function drawPlaneswalker(ctx, fit, x, y, w, ink, accent, f) {
 }
 
 export function drawRules(ctx, fit, x, y, w, ink, accent, f) {
+  const mode = f.rulesEffect || 'auto';
+  if (mode !== 'auto') { shadowText(ctx, false); layoutFx = mode === 'none' ? null : { fx: { mode, color: f.rulesFxColor, width: f.rulesFxWidth }, accent }; }
+  try { return drawRulesInner(ctx, fit, x, y, w, ink, accent, f); } finally { layoutFx = null; }
+}
+function drawRulesInner(ctx, fit, x, y, w, ink, accent, f) {
   if (fit.pw) return drawPlaneswalker(ctx, fit, x, y, w, ink, accent, f);
   let cy = drawLayout(ctx, fit.layout, x, y, fit.size, ink, f.lineSpacing, f.align, w, f.paraSpacing);
   if (fit.flayout) {
@@ -549,13 +561,30 @@ function drawBar(ctx, f, x, y, w, h, accent) {
   ctx.restore();
 }
 
+// One text effect, used by every text area. fx = { mode, color, width }
+let layoutFx = null;                       // effect for rules text inside drawLayout
+function fxColor(fx, accent) { return fx.color && fx.color !== 'auto' ? fx.color : fx.mode === 'glow' ? accent : '#000000'; }
+export function fxText(ctx, text, x, y, fill, fx, accent) {
+  const mode = fx?.mode || 'none', w = Math.max(0, +fx?.width || 0), col = fxColor(fx || {}, accent);
+  ctx.save();
+  if (mode === 'shadow' || mode === 'outline-shadow') { ctx.shadowColor = hexA(col, 0.85); ctx.shadowBlur = Math.max(2, w * 3.2); ctx.shadowOffsetY = Math.max(1.5, w * 1.2); }
+  if (mode === 'glow') { ctx.shadowColor = col; ctx.shadowBlur = Math.max(4, w * 7); ctx.fillStyle = fill; ctx.fillText(text, x, y); ctx.fillText(text, x, y); }
+  if ((mode === 'outline' || mode === 'outline-shadow') && w > 0) {
+    ctx.lineJoin = 'round'; ctx.miterLimit = 2; ctx.lineWidth = w * 2; ctx.strokeStyle = col; ctx.strokeText(text, x, y);
+    ctx.shadowColor = 'transparent';
+  }
+  ctx.fillStyle = fill; ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
 function titleText(ctx, f, text, x, y, color, effect, accent) {
-  ctx.fillStyle = color;
-  if (effect === 'shadow' || (effect === 'none' && f.barOpacity < 0.4)) { ctx.shadowColor = 'rgba(0,0,0,.85)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3; }
-  if (effect === 'glow') { ctx.shadowColor = accent; ctx.shadowBlur = 18; ctx.fillText(text, x, y); ctx.shadowBlur = 8; }
-  if (effect === 'outline') { ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.lineJoin = 'round'; ctx.strokeText(text, x, y); }
-  ctx.fillText(text, x, y);
-  shadowText(ctx, false);
+  if (effect === 'none' && f.barOpacity < 0.4) effect = 'shadow';
+  return fxText(ctx, text, x, y, color, { mode: effect, color: f.titleFxColor, width: f.titleFxWidth }, accent);
+}
+function typeText(ctx, f, text, x, y, color, accent) {
+  const auto = f.typeEffect === 'auto' || !f.typeEffect;
+  const mode = auto ? (f.titleEffect === 'glow' ? 'glow' : f.titleEffect === 'none' ? (f.barOpacity < 0.4 ? 'shadow' : 'none') : f.titleEffect) : f.typeEffect;
+  return fxText(ctx, text, x, y, color, { mode, color: auto ? f.titleFxColor : f.typeFxColor, width: auto ? f.titleFxWidth * 0.8 : f.typeFxWidth }, accent);
 }
 
 // ---------- full card ----------
@@ -690,9 +719,8 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
   const tline = f.titleCase === 'upper' ? face.type_line.toUpperCase() : face.type_line;
   fitLine(ctx, tline, pw - 40 - (statOnType ? sw : 0), f.typeSize, yFont, yw);
   ctx.textBaseline = 'middle';
-  const tEff = f.titleEffect === 'glow' ? 'glow' : f.titleEffect === 'none' ? 'none' : 'shadow';
-  if (f.titleAlign === 'center') { ctx.textAlign = 'center'; titleText(ctx, f, tline, px + (pw - (statOnType ? sw : 0)) / 2, tyY + tyH / 2 + 2, yColor, tEff, accent); }
-  else { ctx.textAlign = 'left'; titleText(ctx, f, tline, px + 20, tyY + tyH / 2 + 2, yColor, tEff, accent); }
+  if (f.titleAlign === 'center') { ctx.textAlign = 'center'; typeText(ctx, f, tline, px + (pw - (statOnType ? sw : 0)) / 2, tyY + tyH / 2 + 2, yColor, accent); }
+  else { ctx.textAlign = 'left'; typeText(ctx, f, tline, px + 20, tyY + tyH / 2 + 2, yColor, accent); }
   ctx.letterSpacing = '0px';
 
   // text box
@@ -718,8 +746,8 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
     const sy = statOnType ? tyY + (tyH - sh) / 2 : bottom - sh + 22;
     panel(ctx, sx, sy, sw, sh, Math.min(14, f.boxRadius + 4), f.statColor, 1, accent, Math.max(2, f.outline));
     ctx.font = `${tw} 40px "${tFont}"`;
-    ctx.fillStyle = f.statTextColor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(stat, sx + sw / 2, sy + sh / 2 + 2);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    fxText(ctx, stat, sx + sw / 2, sy + sh / 2 + 2, f.statTextColor, { mode: f.statEffect, color: f.statFxColor, width: f.statFxWidth }, accent);
   }
 
   // footer — the proxy marking always stays on the card

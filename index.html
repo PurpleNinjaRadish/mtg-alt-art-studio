@@ -240,11 +240,17 @@
               <label class="lbl">Letter spacing <input type="range" data-k="titleTracking" min="-2" max="8" step="0.5" /></label>
               <label class="lbl">Alignment <select data-k="titleAlign"><option value="left">Left</option><option value="center">Centered</option></select></label>
               <label class="lbl">Capitals <select data-k="titleCase"><option value="normal">As printed</option><option value="upper">ALL CAPS</option></select></label>
-              <label class="lbl">Effect
-                <select data-k="titleEffect"><option value="none">None</option><option value="shadow">Drop shadow</option><option value="glow">Glow (outline color)</option><option value="outline">Dark outline</option></select></label>
+              <label class="lbl">Name effect
+                <select data-k="titleEffect"><option value="none">None</option><option value="shadow">Drop shadow</option><option value="glow">Glow</option><option value="outline">Outline</option><option value="outline-shadow">Outline + shadow</option></select></label>
+              <label class="lbl">Name effect color <span class="autoc"><input type="color" data-k="titleFxColor" /><label class="check"><input type="checkbox" data-auto="titleFxColor" /> auto</label></span></label>
+              <label class="lbl">Name effect width <input type="range" data-k="titleFxWidth" min="0" max="20" step="0.5" /></label>
               <label class="lbl">Type line font <select data-k="typeFont" class="font-sel" data-same="Same as name"></select></label>
               <label class="lbl">Type line size <input type="range" data-k="typeSize" min="20" max="44" step="1" /></label>
               <label class="lbl">Type line color <span class="autoc"><input type="color" data-k="typeColor" /><label class="check"><input type="checkbox" data-auto="typeColor" data-auto-value="same" /> same as name</label></span></label>
+              <label class="lbl">Type line effect
+                <select data-k="typeEffect"><option value="auto">Same as name</option><option value="none">None</option><option value="shadow">Drop shadow</option><option value="glow">Glow</option><option value="outline">Outline</option><option value="outline-shadow">Outline + shadow</option></select></label>
+              <label class="lbl">Type line effect color <span class="autoc"><input type="color" data-k="typeFxColor" /><label class="check"><input type="checkbox" data-auto="typeFxColor" /> auto</label></span></label>
+              <label class="lbl">Type line effect width <input type="range" data-k="typeFxWidth" min="0" max="20" step="0.5" /></label>
             </div>
           </details>
 
@@ -272,6 +278,10 @@
               <label class="lbl">Line spacing <input type="range" data-k="lineSpacing" min="0.95" max="1.6" step="0.01" /></label>
               <label class="lbl">Paragraph gap <input type="range" data-k="paraSpacing" min="0" max="1" step="0.02" /></label>
               <label class="lbl">Alignment <select data-k="align"><option value="left">Left</option><option value="center">Centered</option></select></label>
+              <label class="lbl">Rules text effect
+                <select data-k="rulesEffect"><option value="auto">Auto (soft shadow when on the art)</option><option value="none">None</option><option value="shadow">Drop shadow</option><option value="glow">Glow</option><option value="outline">Outline</option><option value="outline-shadow">Outline + shadow</option></select></label>
+              <label class="lbl">Rules text effect color <span class="autoc"><input type="color" data-k="rulesFxColor" /><label class="check"><input type="checkbox" data-auto="rulesFxColor" /> auto</label></span></label>
+              <label class="lbl">Rules text effect width <input type="range" data-k="rulesFxWidth" min="0" max="20" step="0.5" /></label>
               <label class="check"><input type="checkbox" data-k="reminderItalic" /> Italic reminder text</label>
               <label class="check"><input type="checkbox" data-k="showFlavor" /> Show flavor text</label>
               <label class="check"><input type="checkbox" data-k="showReminder" /> Show reminder text (keyword explanations in parentheses)</label>
@@ -286,6 +296,10 @@
               <label class="lbl">Mana symbols <select data-k="symbolSource"><option value="scryfall">Scryfall symbols (downloaded once)</option><option value="mana">Built-in symbols (offline)</option></select></label>
               <label class="check"><input type="checkbox" data-k="symbolShadow" /> Symbol drop shadow</label>
               <label class="lbl">P/T box color <input type="color" data-k="statColor" /></label>
+              <label class="lbl">P/T text effect
+                <select data-k="statEffect"><option value="none">None</option><option value="shadow">Drop shadow</option><option value="glow">Glow</option><option value="outline">Outline</option><option value="outline-shadow">Outline + shadow</option></select></label>
+              <label class="lbl">P/T effect color <span class="autoc"><input type="color" data-k="statFxColor" /><label class="check"><input type="checkbox" data-auto="statFxColor" /> auto</label></span></label>
+              <label class="lbl">P/T effect width <input type="range" data-k="statFxWidth" min="0" max="20" step="0.5" /></label>
               <label class="lbl">P/T text color <input type="color" data-k="statTextColor" /></label>
               <label class="check"><input type="checkbox" data-k="footer" /> Footer strip</label>
               <label class="lbl">Footer text color <input type="color" data-k="footerColor" /></label>
