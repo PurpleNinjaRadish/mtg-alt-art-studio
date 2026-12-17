@@ -26,6 +26,8 @@ Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**
 
 **Printing extras:** copies of a card use each of its art versions before repeating one (switch off for selected art only). *Cards to print* can be all, only double-faced or only single-faced cards. Backs can flip on the long or short edge, and a double-faced card can have its faces swapped for printing. Tap any preview to see it full size.
 
+**Gold / colored paper:** Print tab → *Gold / colored paper*. Pick a color (or tap it on the card preview) and every pixel close to it prints as white, with no ink, so metallic or colored paper shows through. Sliders set how close a color must be, the soft edge, and how many lighter or darker shades count. It can apply to the whole card or only the art, and optionally the backs. A preview shows the card on your paper color. It's image processing only, with no AI cost. Try it with *Test sheet (first page)*.
+
 **Projects:** *Save* / *Save as…* on the Deck tab keeps the decklist, every art version, card images, converted cards, style reference and frame settings under a name. *Projects* lists them with Open, Export (a `.altart.json` file for another device) and Delete, plus Import.
 
 **Edit art without rerolling:** in a card's view, *Edit this art* sends the current illustration with an instruction ("make the sky stormier") so only that changes. *Edit all cards* applies the same edit to every card with art (half-price batch if it's on). Each edit is a new version, so ‹ goes back.

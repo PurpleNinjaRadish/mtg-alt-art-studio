@@ -337,6 +337,29 @@
             </div>
           </div>
 
+          <details class="pt-sec" id="koBox">
+            <summary>Gold / colored paper <span id="koTag" class="badge"></span></summary>
+            <label class="check"><input type="checkbox" data-p="koOn" /> Print a color as white so the paper shows through</label>
+            <div class="ko-wrap">
+              <div class="ko-prev">
+                <canvas id="koCanvas" title="Tap to pick the color to remove"></canvas>
+                <div class="row tight"><select id="koCard"></select><label class="check"><input type="checkbox" id="koSim" checked /> Show on my paper</label></div>
+                <p class="hint small">Tap a spot on the card to pick the color to remove.</p>
+              </div>
+              <div>
+                <label class="lbl">Color to remove <input type="color" data-p="koColor" /></label>
+                <label class="lbl">How close a color must be <input type="range" data-p="koTol" min="4" max="70" step="1" /></label>
+                <label class="lbl">Soft edge <input type="range" data-p="koSoft" min="0" max="40" step="1" /></label>
+                <label class="lbl">Include lighter and darker shades <input type="range" data-p="koLight" min="0" max="1" step="0.05" /></label>
+                <p class="hint small">Slide left to catch more shades (shiny and shadowed gold).</p>
+                <label class="lbl">Apply to <select data-p="koTarget"><option value="card">Whole card</option><option value="art">Art only</option></select></label>
+                <label class="check"><input type="checkbox" data-p="koBacks" /> Also on the back pages</label>
+                <label class="lbl">My paper's color (preview only) <input type="color" data-p="paperColor" /></label>
+                <p id="koInfo" class="hint small"></p>
+              </div>
+            </div>
+            <p class="hint small">No AI and no cost. Use <strong>Test sheet (first page)</strong> to print just the first 9 cards on your paper before the whole deck.</p>
+          </details>
           <div class="adv card-box" id="pAdvanced">
             <div class="grid2">
               <label class="lbl">Page <select data-p="page"><option value="letter">US Letter</option><option value="a4">A4</option><option value="legal">US Legal</option><option value="tabloid">Tabloid / Ledger</option><option value="a3">A3</option><option value="custom">Custom size</option></select></label>

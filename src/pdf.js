@@ -20,7 +20,8 @@ export const PRINT_BASE = {
   gap: 0,
   marks: 'corners', guideColor: '#000000', guideWidth: 0.2,  // corners | lines | none
   duplex: true, backMode: 'all', offX: 0, offY: 0, flip: 'long',  // long | short edge duplex
-  which: 'all', varyArt: true,                // which cards: all | dfc | single · use every art version
+  which: 'all', varyArt: true,
+  koOn: false, koColor: '#d4af37', koTol: 22, koSoft: 10, koLight: 0.35, koTarget: 'card', koBacks: false, paperColor: '#d4af37', // gold / coloured paper                // which cards: all | dfc | single · use every art version
   quality: 'high',                           // high = JPEG 92 % · max = PNG
 };
 

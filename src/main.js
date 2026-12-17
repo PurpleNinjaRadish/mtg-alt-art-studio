@@ -9,6 +9,7 @@ import { estimate, spent, resetMonth, money, canBatch, priceFor } from './cost.j
 import { submitBatch, checkJob, pendingJobs, jobs as batchJobs, cancelJob, clearFinished } from './batch.js';
 import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl, listOpenRouterModels, startOpenRouterLogin, finishOpenRouterLogin } from './providers.js';
 import { renderFace, renderBack, W, H, DEFAULT_FRAME, FRAME_PRESETS } from './render.js';
+import { knockoutURL, onPaper } from './knockout.js';
 import { buildPdf, layout as printLayout, addBleed, previewSVG, PRINT_BASE, BUILTIN_PRINT_PRESETS, pageSize } from './pdf.js';
 import { matchFrame } from './frameMatch.js';
 import { patchText, patchFace, PATCH_BASE } from './patch.js';
@@ -50,6 +51,7 @@ window.addEventListener('popstate', () => {
 // ---------- tap any card picture to see it full size ----------
 function zoomSrc(el) {
   if (el.tagName === 'IMG') return el.currentSrc || el.src;
+  if (el.tagName === 'CANVAS') return el.toDataURL('image/png');
   const svg = el.querySelector?.('svg');
   if (svg) return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.outerHTML);
   const m = getComputedStyle(el).backgroundImage.match(/url\(["']?(.*?)["']?\)/);
@@ -139,7 +141,7 @@ async function getArt(key, version = null) {
 let cardFrames = LS.get('frame-card-v1', {});
 const cardFrameKey = (card, fi) => `${card.oracle_id || card.id}:${fi}`;
 const frameFor = (item, fi) => ({ ...frame, ...(cardFrames[cardFrameKey(item.card, fi)] || {}) });
-function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92, version = null } = {}) {
+function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92, version = null, artFilter = null } = {}) {
   return serialized(async () => {
     await ensureFonts();
     const key = artKey(item.card, fi);
@@ -151,7 +153,8 @@ function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92, ver
       if (im) cx.drawImage(im, 0, 0, W, H);
       stampProxy(canvas);
     } else {
-      const { url } = await getArt(key, version);
+      let { url } = await getArt(key, version);
+      if (url && artFilter) url = await artFilter(url);
       const fr = frameFor(item, fi);
       await loadFonts(fr.titleFont, fr.bodyFont, fr.typeFont);
       await renderFace(canvas, { face: item.card.faces[fi], card: item.card, art: url, faceIndex: fi, frame: fr });
@@ -2015,9 +2018,9 @@ function renderPrintUI() {
     (P.bleed ? ` · ${P.bleed} mm bleed` : '') + (P.gap ? ` · ${P.gap} mm gaps` : '') + (n ? ` · your deck: ${n} cards on ${Math.ceil(n / L.per)} page(s)` : '');
 }
 const PAGES_LABEL = { letter: 'US Letter', a4: 'A4', legal: 'US Legal', tabloid: 'Tabloid', a3: 'A3', custom: 'Custom' };
-function printChanged() { settings.print = { ...P }; saveSettings(); renderPrintUI(); }
+function printChanged() { settings.print = { ...P }; saveSettings(); renderPrintUI(); if ($('#koBox')?.open) koLater(); }
 document.querySelectorAll('[data-p]').forEach(el => el.addEventListener('change', () => {
-  const k = el.dataset.p, num = el.type === 'number' || ['cols', 'rows'].includes(k);
+  const k = el.dataset.p, num = el.type === 'number' || el.type === 'range' || ['cols', 'rows'].includes(k);
   P[k] = el.type === 'checkbox' ? el.checked : num ? (el.value === '' ? PRINT_BASE[k] : +el.value) : el.value;
   printChanged();
 }));
@@ -2057,11 +2060,56 @@ $('#backFile').addEventListener('change', async e => {
 });
 $('#backClear').addEventListener('click', async () => { backImage = null; await store.del('backImage'); showBack(); });
 
+// ---------- gold / coloured paper: print one colour as white ----------
+const koOpts = () => ({ color: P.koColor, tol: +P.koTol, soft: +P.koSoft, lightness: +P.koLight });
+async function koFace(d, fi, opts, on) {
+  if (!on) return renderFaceURL(d, fi, opts);
+  if (P.koTarget === 'art' && !usesImage(d, fi)) return renderFaceURL(d, fi, { ...opts, artFilter: async u => (await knockoutURL(u, koOpts(), { type: 'image/png' })).url });
+  return (await knockoutURL(await renderFaceURL(d, fi, opts), koOpts(), { type: 'image/png' })).url;
+}
+let koSrc = null, koTimer;
+async function renderKoPreview() {
+  const cvs = $('#koCanvas'), info = $('#koInfo');
+  $('#koTag').textContent = P.koOn ? 'on' : '';
+  if (!deck.length) { info.textContent = 'Check a decklist to preview your cards here.'; cvs.hidden = true; return; }
+  cvs.hidden = false;
+  const i = Math.min(+$('#koCard').value || 0, deck.length - 1), d = deck[i];
+  koSrc = await renderFaceURL(d, 0, { type: 'image/png' });            // original, for picking colours
+  const out = await koFace(d, 0, { type: 'image/png' }, true);
+  const share = (await knockoutURL(koSrc, koOpts())).share;
+  const im = await new Promise(r => { const x = new Image(); x.onload = () => r(x); x.src = out; });
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im, 0, 0);
+  const show = $('#koSim').checked ? onPaper(c, P.paperColor) : c;
+  cvs.width = 372; cvs.height = 520; const x = cvs.getContext('2d'); x.clearRect(0, 0, 372, 520); x.drawImage(show, 0, 0, 372, 520);
+  info.textContent = `${Math.round(share * 100)}% of this card prints as white (paper shows through).` + (P.koOn ? '' : ' Turn the option on to use it when you print.');
+}
+function koLater() { clearTimeout(koTimer); koTimer = setTimeout(() => renderKoPreview().catch(() => {}), 250); }
+function fillKoCards() { $('#koCard').innerHTML = deck.map((d, i) => `<option value="${i}">${esc(d.card.name)}</option>`).join(''); }
+$('#koBox').addEventListener('toggle', () => { if ($('#koBox').open) { fillKoCards(); koLater(); } });
+$('#koCard').addEventListener('change', koLater);
+$('#koSim').addEventListener('change', koLater);
+// live preview while sliding
+document.querySelectorAll('#koBox [data-p]').forEach(el => el.addEventListener('input', () => {
+  P[el.dataset.p] = el.type === 'range' ? +el.value : el.type === 'checkbox' ? el.checked : el.value; koLater();
+}));
+// tap the card to pick the colour to remove
+$('#koCanvas').addEventListener('click', async e => {
+  if (!koSrc) return;
+  e.stopPropagation();
+  const r = e.target.getBoundingClientRect(), im = await new Promise(res => { const x = new Image(); x.onload = () => res(x); x.src = koSrc; });
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+  const px = Math.round((e.clientX - r.left) / r.width * im.width), py = Math.round((e.clientY - r.top) / r.height * im.height);
+  const d = x.getImageData(Math.max(0, px - 2), Math.max(0, py - 2), 5, 5).data; let R = 0, G = 0, B = 0;
+  for (let k = 0; k < d.length; k += 4) { R += d[k]; G += d[k + 1]; B += d[k + 2]; }
+  const n = d.length / 4, hx = v => Math.round(v / n).toString(16).padStart(2, '0');
+  P.koColor = `#${hx(R)}${hx(G)}${hx(B)}`; printChanged(); koLater();
+});
+
 // every printed copy of every card: [{ d, front, back }] (images at 300 DPI, no bleed)
 // every printed copy of every card: [{ d, front, back }] (images at 300 DPI, no bleed)
 // Copies of a card with several art versions use each version before repeating one,
 // unless "selected art only" is on. Double-faced cards can have their faces swapped.
-async function deckSlots(st, limit = 0) {
+async function deckSlots(st, limit = 0, forPdf = false) {
   const imgs = new Map();
   const wantBack = P.duplex !== false;
   const cardBack = wantBack && P.backMode === 'all' ? await renderBackURL() : null;
@@ -2073,15 +2121,16 @@ async function deckSlots(st, limit = 0) {
     for (let n = 0; n < d.entry.qty; n++) slots.push({ d, n });
   }
   const use = limit ? slots.slice(0, limit) : slots;
-  const face = async (d, fi, n, k) => {
+  const face = async (d, fi, n, k, isBack = false) => {
     let version = null;
     if (P.varyArt !== false && !usesImage(d, fi)) {
       const rec = await store.get(artKey(d.card, fi));
       const cnt = rec?.versions?.length || 0;
       if (cnt > 1) version = ((rec.cur ?? cnt - 1) + n) % cnt;
     }
-    const id = `${d.key}|${fi}|${version}`;
-    if (!imgs.has(id)) { st.textContent = `Rendering ${k} of ${use.length}: ${d.card.name}`; imgs.set(id, await renderFaceURL(d, fi, { type: 'image/png', version })); }
+    const ko = forPdf && P.koOn && (!isBack || P.koBacks);
+    const id = `${d.key}|${fi}|${version}|${ko}`;
+    if (!imgs.has(id)) { st.textContent = `Rendering ${k} of ${use.length}: ${d.card.name}`; imgs.set(id, await koFace(d, fi, { type: 'image/png', version }, ko)); }
     return imgs.get(id);
   };
   const out = [];
@@ -2090,7 +2139,7 @@ async function deckSlots(st, limit = 0) {
     k++;
     const fFront = d.card.dfc && d.swapFaces ? 1 : 0, fBack = 1 - fFront;
     const front = await face(d, fFront, n, k);
-    const dfcBack = d.card.dfc ? await face(d, fBack, n, k) : null;
+    const dfcBack = d.card.dfc ? await face(d, fBack, n, k, true) : null;
     out.push({ d, front, back: wantBack ? (dfcBack || cardBack) : null, dfcBack, cardBack, frontFace: fFront, backFace: fBack });
   }
   return out;
@@ -2103,12 +2152,13 @@ async function makePdf(limit) {
   try {
     const L = printLayout(P);
     const { total, done } = await updateArtStatus();
-    const raw = await deckSlots(st, limit ? L.per : 0);
+    const raw = await deckSlots(st, limit ? L.per : 0, true);
     const q = P.quality === 'max' ? { type: 'image/png' } : { type: 'image/jpeg', q: 0.92 };
     const bled = new Map();
     const bleedOf = async url => { if (!url) return null; if (!bled.has(url)) bled.set(url, await addBleed(url, P, q).then(u => (P.bleed ? u : toFmt(u, q)))); return bled.get(url); };
     const out = [];
     // short-edge duplex: backs are turned upside down so they land the right way up
+    if (P.koOn && P.koBacks) for (const sl of raw) if (sl.back && sl.back === sl.cardBack) sl.back = (await knockoutURL(sl.back, koOpts())).url;
     const turned = new Map();
     const turn = async url => {
       if (!url || P.flip !== 'short') return url;
