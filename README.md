@@ -26,6 +26,10 @@ Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**
 
 **Printing extras:** copies of a card use each of its art versions before repeating one (switch off for selected art only). *Cards to print* can be all, only double-faced or only single-faced cards. Backs can flip on the long or short edge, and a double-faced card can have its faces swapped for printing. Tap any preview to see it full size.
 
+**Projects:** *Save* / *Save as…* on the Deck tab keeps the decklist, every art version, card images, converted cards, style reference and frame settings under a name. *Projects* lists them with Open, Export (a `.altart.json` file for another device) and Delete, plus Import.
+
+**Edit art without rerolling:** in a card's view, *Edit this art* sends the current illustration with an instruction ("make the sky stormier") so only that changes. *Edit all cards* applies the same edit to every card with art (half-price batch if it's on). Each edit is a new version, so ‹ goes back.
+
 **New project:** the *New project* button (Deck tab, or ⚙ Settings) clears the decklist, art, card images, converted cards and style reference. Settings, keys, frame and print presets, fonts and card back are kept.
 
 **Simple and Advanced:** the app starts in Simple mode, with automatic settings and a few basic choices on every tab. Switch on **Advanced** (top right) to see every fine-tuning control.

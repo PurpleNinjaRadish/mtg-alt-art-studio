@@ -4,7 +4,7 @@ import './style.css';
 import { parseDecklist, countCards, csvToDecklist, looksLikeCsv } from './deck.js';
 import { lookupDeck, fuzzyCard, exactCard, autocomplete } from './scryfall.js';
 import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, readRegion, identify, textMatch, textCompare, textExtras, fixPrompt, terminateOcr, compareOpts, stripReminder, selfPattern } from './convert.js';
-import { MODELS, buildPrompt, detectServer, geminiOptions } from './gemini.js';
+import { MODELS, buildPrompt, editPrompt, detectServer, geminiOptions } from './gemini.js';
 import { estimate, spent, resetMonth, money, canBatch, priceFor } from './cost.js';
 import { submitBatch, checkJob, pendingJobs, jobs as batchJobs, cancelJob, clearFinished } from './batch.js';
 import { PROVIDERS, OPENAI_MODELS, OPENROUTER_DEFAULTS, generateImage, toDataUrl, listOpenRouterModels, startOpenRouterLogin, finishOpenRouterLogin } from './providers.js';
@@ -1507,15 +1507,17 @@ async function updateArtStatus(extra = '') {
   return { total, done };
 }
 
-async function generateOne(i, fi) {
+async function generateOne(i, fi, edit = null) {
   const d = deck[i]; const key = artKey(d.card, fi);
   if (busy.has(key)) return;
+  const cur = edit ? (await getArt(key)).url : null;
+  if (edit && !cur) throw new Error('This card has no art to edit yet.');
   const c = await refreshConn();
   if (!c.ok) throw new Error(`No ${PROVIDER_NAME[settings.provider]} access — ${settings.provider === 'openrouter' ? 'sign in on the Style tab' : 'add a key or server in ⚙ Settings'}.`);
   busy.add(key); errors.delete(key); refreshTile(i); updateArtStatus();
   try {
-    const prompt = buildPrompt(d.card.faces[fi], d.card, settings.stylePrompt, extras[key], !!styleRef);
-    const raw = await generateImage({ prompt, refImage: styleRef }, aiCtx(c));
+    const prompt = edit ? editPrompt(edit) : buildPrompt(d.card.faces[fi], d.card, settings.stylePrompt, extras[key], !!styleRef);
+    const raw = await generateImage({ prompt, refImage: edit ? cur : styleRef }, aiCtx(c));
     const img = await downscale(await toDataUrl(raw), 1400, 'image/jpeg', 0.92);
     const rec = (await store.get(key)) || { versions: [], cur: 0 };
     rec.versions.push(img);
@@ -1538,9 +1540,9 @@ function queue(jobs) {
 function pump() {
   $('#genStop').hidden = !(pending.length || running);
   while (!stopFlag && running < settings.concurrency && pending.length) {
-    const { i, fi, resolve } = pending.shift();
+    const { i, fi, resolve, edit } = pending.shift();
     running++;
-    generateOne(i, fi).catch(e => {
+    generateOne(i, fi, edit).catch(e => {
       if (/API key|PERMISSION|401|403|billing|quota|credits|No (Nano Banana|OpenRouter|OpenAI) access|Unauthorized|Incorrect/i.test(e.message)) { stopFlag = true; pending.length = 0; updateArtStatus('Stopped: ' + e.message); }
     }).finally(() => { running--; resolve?.(); if (viewer.i === i) refreshViewer(); pump(); });
   }
@@ -1614,6 +1616,43 @@ $('#viewerExtra').addEventListener('input', e => {
   const key = artKey(deck[viewer.i].card, viewer.fi);
   extras[key] = e.target.value; LS.set('extras', extras);
 });
+// ---------- edit art (tweak, don't reroll) ----------
+$('#vEditText').value = settings.lastEdit || '';
+$('#vEditText').addEventListener('input', e => { settings.lastEdit = e.target.value; saveSettings(); });
+$('#vEditOne').addEventListener('click', async () => {
+  const ins = $('#vEditText').value.trim(); if (!ins) { vMsg('Type what to change first.', true); return; }
+  const key = artKey(deck[viewer.i].card, viewer.fi);
+  if (!(await getArt(key)).url) { vMsg('This card has no art yet. Generate it first, then edit.', true); return; }
+  if (!(await spendGuard(1, 1, false, true))) return;
+  stopFlag = false; queue([{ i: viewer.i, fi: viewer.fi, edit: ins }]); setTimeout(refreshViewer, 50);
+  vMsg('Editing… the result is added as a new version (‹ goes back to the old one).');
+});
+$('#vEditAll').addEventListener('click', async () => {
+  const ins = $('#vEditText').value.trim(); if (!ins) { vMsg('Type what to change first.', true); return; }
+  const jobs = [];
+  for (let i = 0; i < deck.length; i++) for (let fi = 0; fi < deck[i].card.faces.length; fi++) {
+    if (usesImage(deck[i], fi)) continue;
+    if ((await getArt(artKey(deck[i].card, fi))).url) jobs.push({ i, fi, edit: ins });
+  }
+  if (!jobs.length) { vMsg('No cards have art to edit yet.', true); return; }
+  if (!confirm(`Apply “${ins}” to the art of ${jobs.length} card face(s)? Each gets a new version; the old art stays one tap back.`)) return;
+  const batch = useBatchNow();
+  if (!(await spendGuard(jobs.length, 1, batch))) return;
+  if (batch) {
+    const c = await refreshConn(); if (!c.ok) { vMsg(c.label, true); return; }
+    const items = [];
+    for (const { i, fi } of jobs) { const key = artKey(deck[i].card, fi); items.push({ key, prompt: editPrompt(ins), refImages: [(await getArt(key)).url], target: { kind: 'art', key } }); }
+    try {
+      const recs = await submitBatch(items, { model: settings.model, kind: 'art', ctx: batchCtx(c), label: `edit ${items.length} card art` });
+      items.forEach(it => batchArt.add(it.key)); renderGrid(); renderBatchBars(); scheduleBatchPoll(5000);
+      vMsg(`Sent ${items.length} edits as a half-price batch (${recs.length} job${recs.length > 1 ? 's' : ''}). New versions appear as they finish.`);
+    } catch (err) { vMsg('Batch failed: ' + err.message, true); }
+    return;
+  }
+  stopFlag = false; queue(jobs);
+  vMsg(`Editing ${jobs.length} card face(s)… each result is added as a new version.`);
+});
+
 $('#vReroll').addEventListener('click', () => { stopFlag = false; queue([{ i: viewer.i, fi: viewer.fi }]); setTimeout(refreshViewer, 50); });
 async function step(dir) {
   const key = artKey(deck[viewer.i].card, viewer.fi);
@@ -2216,14 +2255,118 @@ $('#testConn').addEventListener('click', async () => {
     }
   } catch (e) { st.textContent = 'Connection failed: ' + e.message; st.className = 'status err'; }
 });
+// ---------- projects ----------
+// The working project lives in the usual places; saving copies it into one record
+// ("project:<id>") that can be opened again later or exported as a file.
+const PROJ_LS = ['deck-v1', 'deckText', 'extras', 'frame-v1', 'frame-card-v1'];
+const isProjKey = k => typeof k === 'string' && (k.startsWith('art:') || k.startsWith('print:') || k === 'cv-session' || k === 'styleRef');
+let projCur = LS.get('project-cur', null);            // { id, name } of the open project
+let projIndex = LS.get('projects-index', []);         // [{ id, name, savedAt, cards }]
+function showProjName() { $('#projName').textContent = projCur?.name || 'Untitled (not saved)'; }
+showProjName();
+async function snapshot(name, id) {
+  const idb = {};
+  for (const k of await store.keys()) if (isProjKey(k)) idb[k] = await store.get(k);
+  const ls = {}; for (const k of PROJ_LS) { const v = localStorage.getItem(k); if (v != null) ls[k] = v; }
+  return { app: 'mtg-alt-art-studio', kind: 'project', v: 1, id, name, savedAt: Date.now(), ls, idb, stylePrompt: settings.stylePrompt || '',
+    cards: deck.reduce((t, d) => t + d.entry.qty, 0) };
+}
+function indexProject(rec) {
+  projIndex = projIndex.filter(p => p.id !== rec.id);
+  projIndex.unshift({ id: rec.id, name: rec.name, savedAt: rec.savedAt, cards: rec.cards });
+  LS.set('projects-index', projIndex);
+}
+async function saveProject(asNew = false) {
+  let name = projCur?.name, id = projCur?.id;
+  if (asNew || !id) {
+    name = (prompt('Name this project:', name || (deck[0]?.card?.name ? `${deck[0].card.name} deck` : 'My deck')) || '').trim();
+    if (!name) return false;
+    id = 'p' + Date.now().toString(36);
+  }
+  const rec = await snapshot(name, id);
+  await store.set('project:' + id, rec);
+  indexProject(rec);
+  projCur = { id, name }; LS.set('project-cur', projCur); showProjName();
+  $('#deckStatus').textContent = `Saved “${name}”.`;
+  return true;
+}
+async function clearWorking({ keepFrame = false } = {}) {
+  for (const k of await store.keys()) if (isProjKey(k)) await store.del(k);
+  for (const k of PROJ_LS) if (!(keepFrame && k === 'frame-v1')) localStorage.removeItem(k);
+}
+async function loadProject(rec) {
+  await clearWorking();
+  for (const [k, v] of Object.entries(rec.ls || {})) localStorage.setItem(k, v);
+  for (const [k, v] of Object.entries(rec.idb || {})) await store.set(k, v);
+  settings.stylePrompt = rec.stylePrompt || ''; saveSettings();
+  projCur = { id: rec.id, name: rec.name }; LS.set('project-cur', projCur);
+  location.reload();
+}
+async function offerSave() {
+  if (!deck.length && !(await store.keys()).some(isProjKey)) return true;
+  if (confirm(`Save “${projCur?.name || 'this project'}” first?\n\nOK = save it, Cancel = don’t save.`)) return saveProject();
+  return true;
+}
+function renderProjects() {
+  const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  $('#projList').innerHTML = projIndex.length ? projIndex.map(p => `
+    <div class="proj-item${projCur?.id === p.id ? ' cur' : ''}">
+      <div><strong>${esc(p.name)}</strong><small>${p.cards} cards · saved ${when(p.savedAt)}${projCur?.id === p.id ? ' · open now' : ''}</small></div>
+      <div class="row tight">
+        <button class="btn" data-proj="open" data-id="${p.id}">Open</button>
+        <button class="btn ghost" data-proj="export" data-id="${p.id}">Export</button>
+        <button class="btn ghost danger" data-proj="delete" data-id="${p.id}">Delete</button>
+      </div>
+    </div>`).join('') : '<p class="hint">No saved projects yet. Use Save on the Deck tab.</p>';
+}
+$('#projSave').addEventListener('click', () => saveProject(false));
+$('#projSaveAs').addEventListener('click', () => saveProject(true));
+$('#projOpen').addEventListener('click', () => { renderProjects(); $('#projStatus').textContent = ''; openModal($('#projDlg')); });
+onTap($('#projX'), () => closeModal($('#projDlg')));
+$('#projList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-proj]'); if (!b) return;
+  const id = b.dataset.id, meta = projIndex.find(p => p.id === id);
+  const st = $('#projStatus'); st.className = 'status';
+  if (b.dataset.proj === 'open') {
+    if (projCur?.id === id && !confirm('This project is already open. Reload its last saved version (unsaved changes are lost)?')) return;
+    if (projCur?.id !== id && !(await offerSave())) return;
+    st.textContent = 'Opening…';
+    const rec = await store.get('project:' + id);
+    if (!rec) { st.textContent = 'That project’s data is missing.'; st.className = 'status err'; return; }
+    await loadProject(rec);
+  } else if (b.dataset.proj === 'export') {
+    st.textContent = 'Preparing the file…';
+    const rec = await store.get('project:' + id);
+    const saved = await saveBlob(new Blob([JSON.stringify(rec)], { type: 'application/json' }), `${fileSafe(meta.name)}.altart.json`);
+    refreshExportUI(); st.textContent = `Exported to ${saved.where}. Import it on another device to keep working.`;
+  } else if (b.dataset.proj === 'delete') {
+    if (!confirm(`Delete the saved project “${meta.name}”? This can’t be undone.`)) return;
+    await store.del('project:' + id);
+    projIndex = projIndex.filter(p => p.id !== id); LS.set('projects-index', projIndex);
+    if (projCur?.id === id) { projCur = null; LS.set('project-cur', null); showProjName(); }
+    renderProjects();
+  }
+});
+$('#projImport').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const st = $('#projStatus');
+  try {
+    const rec = JSON.parse(await f.text());
+    if (rec.kind !== 'project' || !rec.ls) throw new Error('bad');
+    rec.id = 'p' + Date.now().toString(36);
+    if (projIndex.some(p => p.name === rec.name)) rec.name += ' (imported)';
+    await store.set('project:' + rec.id, rec); indexProject(rec); renderProjects();
+    st.className = 'status'; st.textContent = `Imported “${rec.name}”. Tap Open to work on it.`;
+  } catch { st.className = 'status err'; st.textContent = 'That file isn’t an Alt-Art Studio project.'; }
+});
+
 // ---------- new project ----------
 async function newProject() {
-  if (!confirm('Start a new project?\n\nThis clears your decklist, all card art and card images, the converted cards and the style reference.\n\nKept: settings, keys, frame and print presets, your fonts and your card back.')) return;
-  for (const k of await store.keys()) {
-    if (typeof k === 'string' && (k.startsWith('art:') || k.startsWith('print:') || k === 'cv-session' || k === 'styleRef')) await store.del(k);
-  }
-  for (const k of ['deck-v1', 'deckText', 'extras']) localStorage.removeItem(k);
+  if (!confirm('Start a new project?\n\nThis clears the decklist, card art and card images, converted cards and style reference from the workspace.\n\nKept: settings, keys, frame and print presets, fonts and card back.')) return;
+  if (!(await offerSave())) return;
+  await clearWorking({ keepFrame: true });
   settings.stylePrompt = ''; saveSettings();
+  projCur = null; LS.set('project-cur', null);
   location.reload();
 }
 $('#newProject').addEventListener('click', newProject);

@@ -26,6 +26,14 @@
   <main>
     <!-- DECK -->
     <section id="tab-deck" class="tab active">
+      <div class="project-bar">
+        <div><span class="hint small">Project</span><div id="projName" class="proj-name">Untitled</div></div>
+        <div class="row tight">
+          <button id="projSave" class="btn">Save</button>
+          <button id="projSaveAs" class="btn ghost">Save as…</button>
+          <button id="projOpen" class="btn ghost">Projects</button>
+        </div>
+      </div>
       <h2>Decklist</h2>
       <p class="hint">Paste a Moxfield export (or upload the .txt). Every name, cost, type line, rules text and P/T is checked against Scryfall before anything is printed.</p>
       <textarea id="deckText" rows="12" spellcheck="false" placeholder="1 Atraxa, Praetors' Voice (2X2) 190&#10;1 Sol Ring&#10;10 Forest&#10;…"></textarea>
@@ -451,6 +459,17 @@
     </section>
   </main>
 
+  <dialog id="projDlg">
+    <div class="cvv-head"><strong>Projects</strong><button id="projX" class="xbtn" aria-label="Close">✕</button></div>
+    <div class="proj-body">
+      <p class="hint small">A project keeps its decklist, all art versions, card images, converted cards, style reference and frame settings. Open one to keep working on it.</p>
+      <div id="projList" class="proj-list"></div>
+      <div class="row">
+        <label class="file btn ghost">Import project file<input type="file" id="projImport" accept=".json,application/json" hidden /></label>
+      </div>
+      <div id="projStatus" class="status"></div>
+    </div>
+  </dialog>
   <dialog id="zoomDlg" class="zoom-dlg">
     <div class="zoom-wrap"><img id="zoomImg" alt="Full size" /></div>
     <div class="zoom-bar"><button id="zoomFit" class="btn ghost">Actual size</button><button id="zoomX" class="btn primary" aria-label="Close">✕ Close</button></div>
@@ -467,6 +486,15 @@
         <label class="lbl">Direction for this card's art
           <textarea id="viewerExtra" rows="3" placeholder="e.g. close-up portrait, stormy sky, she holds a glowing staff"></textarea>
         </label>
+        <details class="pt-sec" id="vEdit">
+          <summary>Edit this art (keep it, change one thing)</summary>
+          <textarea id="vEditText" rows="2" placeholder="e.g. make the sky stormier · warmer light · remove the second figure · add snow"></textarea>
+          <div class="row">
+            <button id="vEditOne" class="btn">Edit this card</button>
+            <button id="vEditAll" class="btn ghost">Edit all cards</button>
+          </div>
+          <p class="hint small">Sends the current art with your instruction, so only that part changes. Each edit is saved as a new version — use ‹ to go back.</p>
+        </details>
         <div class="row">
           <button id="vReroll" class="btn primary">Reroll art</button>
           <button id="vPrev" class="btn ghost">‹</button><span id="vVer"></span><button id="vNext" class="btn ghost">›</button>

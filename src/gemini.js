@@ -52,6 +52,13 @@ export function buildPrompt(face, card, stylePrompt, extra, hasRef) {
   return lines.filter(Boolean).join('\n');
 }
 
+// Change only what's asked in an existing illustration (not a reroll).
+export function editPrompt(instruction) {
+  return `Edit the attached illustration. Change only this: ${String(instruction).trim()}\n` +
+    'Keep everything else exactly as it is: the composition, subject, pose, framing, colours, lighting and painting style. ' +
+    'Do not add any text, lettering, card frame or border. Return the whole edited illustration in the same vertical 3:4 format.';
+}
+
 function extractImage(json) {
   const parts = json?.candidates?.[0]?.content?.parts || [];
   for (const p of parts) {
