@@ -74,7 +74,8 @@
             <p class="hint small">You can still change any text below after loading.</p>
           </div>
           <div class="grid2">
-            <label class="lbl">Name <input type="text" id="mkName" placeholder="Card name" /></label>
+            <label class="lbl">Name (original) <input type="text" id="mkName" placeholder="Card name" /></label>
+            <label class="lbl">Reskin name <input type="text" id="mkReskin" placeholder="optional — shown on the card instead" /></label>
             <label class="lbl">Mana cost <input type="text" id="mkCost" placeholder="{2}{G}{G}" /></label>
             <label class="lbl">Type line <input type="text" id="mkType" placeholder="Creature — Elf Druid" /></label>
             <label class="lbl">Power / toughness <span class="row tight"><input type="text" id="mkPow" placeholder="2" class="tiny-in" /> / <input type="text" id="mkTou" placeholder="2" class="tiny-in" /></span></label>
@@ -290,6 +291,8 @@
               <label class="lbl">Letter spacing <input type="range" data-k="titleTracking" min="-2" max="8" step="0.5" /></label>
               <label class="lbl">Alignment <select data-k="titleAlign"><option value="left">Left</option><option value="center">Centered</option></select></label>
               <label class="lbl">Capitals <select data-k="titleCase"><option value="normal">As printed</option><option value="upper">ALL CAPS</option></select></label>
+              <label class="lbl">Reskinned cards: real name <select data-k="originalName"><option value="under">Small line under the name</option><option value="off">Don't show</option></select></label>
+              <label class="check"><input type="checkbox" data-k="reskinRules" /> Reskinned cards: rules text uses the reskin name</label>
               <label class="lbl">Name effect
                 <select data-k="titleEffect"><option value="none">None</option><option value="shadow">Drop shadow</option><option value="glow">Glow</option><option value="outline">Outline</option><option value="outline-shadow">Outline + shadow</option></select></label>
               <label class="lbl">Name effect color <span class="autoc"><input type="color" data-k="titleFxColor" /><label class="check"><input type="checkbox" data-auto="titleFxColor" /> auto</label></span></label>
@@ -570,6 +573,8 @@
         <a id="viewerLink" target="_blank" rel="noopener">View on Scryfall ↗</a>
         <label class="lbl" id="vPrintWrap" hidden>Print this card as
           <select id="vPrintMode"><option value="image">Imported card image</option><option value="frame">Rebuilt frame (Scryfall text)</option></select></label>
+        <label class="lbl">Reskin name (shown on the card; the real name stays in small type)
+          <input type="text" id="vReskin" autocomplete="off" /></label>
         <label class="lbl">Direction for this card's art
           <textarea id="viewerExtra" rows="3" placeholder="e.g. close-up portrait, stormy sky, she holds a glowing staff"></textarea>
         </label>

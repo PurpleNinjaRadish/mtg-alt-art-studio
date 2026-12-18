@@ -157,7 +157,7 @@ function renderFaceURL(item, fi, { scale = 1, type = 'image/jpeg', q = 0.92, ver
       if (url && artFilter) url = await artFilter(url);
       const fr = frameFor(item, fi);
       await loadFonts(fr.titleFont, fr.bodyFont, fr.typeFont);
-      await renderFace(canvas, { face: item.card.faces[fi], card: item.card, art: url, faceIndex: fi, frame: fr });
+      await renderFace(canvas, { face: item.card.faces[fi], card: item.card, art: url, faceIndex: fi, frame: fr, reskin: item.reskin?.[fi] || '' });
     }
     if (scale === 1) return canvas.toDataURL(type, q);
     const c = document.createElement('canvas');
@@ -176,7 +176,7 @@ function renderBackURL() {
 async function thumbFor(item, fi) {
   const key = artKey(item.card, fi);
   const rec = await store.get(key);
-  const tk = `${key}#${rec ? rec.cur : 'none'}#${rec?.versions?.length || 0}#f${frameVer}#${usesImage(item, fi) ? 'img' + (item.printVer || 0) : 'fr'}`;
+  const tk = `${key}#${rec ? rec.cur : 'none'}#${rec?.versions?.length || 0}#f${frameVer}#${usesImage(item, fi) ? 'img' + (item.printVer || 0) : 'fr'}#${item.reskin?.[fi] || ''}`;
   if (!thumbs.has(tk)) thumbs.set(tk, await renderFaceURL(item, fi, { scale: 0.42 }));
   return thumbs.get(tk);
 }
@@ -1600,6 +1600,7 @@ async function refreshViewer() {
   $('#vPrintWrap').hidden = !hasImport;
   $('#vCheck').hidden = !(hasImport && d.printMode === 'image');
   $('#vSwapWrap').hidden = !d.card.dfc; $('#vSwap').checked = !!d.swapFaces;
+  $('#vReskin').value = d.reskin?.[fi] || ''; $('#vReskin').placeholder = `e.g. a new name instead of “${d.card.faces[fi].name}”`;
   if (hasImport) $('#vPrintMode').value = d.printMode === 'image' ? 'image' : 'frame';
   $('#viewerImg').src = await renderFaceURL(d, fi, { scale: 0.6 });
   const { rec } = await getArt(key);
@@ -1757,6 +1758,15 @@ async function checkCardImages(list) {
   cvStatus(`Checked ${added.length} card image(s) against Scryfall. Open a card to compare, then use Patch text to fix it and “Add to deck”.`);
   return true;
 }
+let reskinTimer;
+$('#vReskin').addEventListener('input', e => {
+  const d = deck[viewer.i]; if (!d) return;
+  const v = e.target.value; d.reskin = { ...(d.reskin || {}) };
+  if (v.trim()) d.reskin[viewer.fi] = v; else delete d.reskin[viewer.fi];
+  if (!Object.keys(d.reskin).length) delete d.reskin;
+  LS.set('deck-v1', deck);
+  clearTimeout(reskinTimer); reskinTimer = setTimeout(() => { refreshViewer(); refreshTile(viewer.i); }, 400);
+});
 $('#vSwap').addEventListener('change', e => { const d = deck[viewer.i]; if (!d) return; d.swapFaces = e.target.checked; LS.set('deck-v1', deck); vMsg(e.target.checked ? 'This card will print with its faces swapped.' : 'Faces print in the normal order.'); });
 $('#vFrameEdit').addEventListener('click', () => {
   fview.i = viewer.i; fview.fi = viewer.fi; fScope = 'card';
@@ -2308,7 +2318,7 @@ $('#testConn').addEventListener('click', async () => {
 // ---------- single card maker ----------
 let maker = LS.get('maker-v1', { mode: 'custom', id: null, name: '', cost: '', type: '', rules: '', flavor: '', pow: '', tou: '', loy: '', prompt: '', preset: '', qty: 1 });
 const MK_ART = 'maker-art';
-const mkFields = { name: '#mkName', cost: '#mkCost', type: '#mkType', rules: '#mkRules', flavor: '#mkFlavor', pow: '#mkPow', tou: '#mkTou', loy: '#mkLoy', prompt: '#mkPrompt' };
+const mkFields = { reskin: '#mkReskin', name: '#mkName', cost: '#mkCost', type: '#mkType', rules: '#mkRules', flavor: '#mkFlavor', pow: '#mkPow', tou: '#mkTou', loy: '#mkLoy', prompt: '#mkPrompt' };
 const COLOR_OF = { W: 'W', U: 'U', B: 'B', R: 'R', G: 'G' };
 function mkCard() {
   const cols = [...new Set([...(maker.cost || '').toUpperCase().matchAll(/\{([^}]+)\}/g)].flatMap(m => m[1].split('/')).filter(x => COLOR_OF[x]))];
@@ -2331,7 +2341,7 @@ async function mkRender() {
   $('#mkVer').textContent = rec?.versions?.length ? `${(rec.cur ?? 0) + 1}/${rec.versions.length}` : 'no art yet';
   const fr = mkFrame(); await ensureFonts(); await loadFonts(fr.titleFont, fr.bodyFont, fr.typeFont);
   const card = mkCard();
-  await renderFace(mkCanvas, { face: card.faces[0], card, art, faceIndex: 0, frame: fr });
+  await renderFace(mkCanvas, { face: card.faces[0], card, art, faceIndex: 0, frame: fr, reskin: maker.reskin || '' });
   $('#mkPreview').src = mkCanvas.toDataURL('image/jpeg', 0.9);
 }
 const mkLater = () => { clearTimeout(mkTimer); mkTimer = setTimeout(() => mkRender().catch(e => mkSay(e.message, true)), 250); };
@@ -2411,7 +2421,7 @@ $('#mkAdd').addEventListener('click', async () => {
   if (maker.preset) cardFrames[cardFrameKey(card, 0)] = { ...mkFrame() };
   else delete cardFrames[cardFrameKey(card, 0)];
   LS.set('frame-card-v1', cardFrames);
-  const item = { key: 'custom:' + maker.id, custom: true, entry: { name: card.name, qty: maker.qty || 1 }, card };
+  const item = { key: 'custom:' + maker.id, custom: true, entry: { name: card.name, qty: maker.qty || 1 }, card, ...(maker.reskin?.trim() ? { reskin: { 0: maker.reskin.trim() } } : {}) };
   const at = deck.findIndex(d => d.key === item.key);
   if (at >= 0) deck[at] = { ...deck[at], ...item }; else deck.push(item);
   LS.set('deck-v1', deck); frameVer++;
@@ -2421,7 +2431,7 @@ $('#mkAdd').addEventListener('click', async () => {
 });
 $('#mkClear').addEventListener('click', async () => {
   if (!confirm('Start a new card? (Cards you added to the deck stay there.)')) return;
-  maker = { mode: maker.mode, id: null, name: '', cost: '', type: '', rules: '', flavor: '', pow: '', tou: '', loy: '', prompt: '', preset: maker.preset, qty: 1 };
+  maker = { mode: maker.mode, id: null, reskin: '', name: '', cost: '', type: '', rules: '', flavor: '', pow: '', tou: '', loy: '', prompt: '', preset: maker.preset, qty: 1 };
   await store.del(MK_ART); mkSave(); mkFill(); mkLater(); mkSay('');
 });
 mkFill();

@@ -179,6 +179,8 @@ export const DEFAULT_FRAME = {
   rulesEffect: 'auto',        // auto = soft shadow only when the text sits on the art
   rulesFxColor: 'auto', rulesFxWidth: 1.5,
   statEffect: 'none', statFxColor: 'auto', statFxWidth: 2,
+  originalName: 'under',      // reskinned cards: under = real name in small type below the name bar | off
+  reskinRules: true,          // reskinned cards: rules text uses the reskin name too
   // type line
   typeFont: 'same',
   typeSize: 32,
@@ -588,8 +590,23 @@ function typeText(ctx, f, text, x, y, color, accent) {
 }
 
 // ---------- full card ----------
-export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame = {} }) {
+const reEsc2 = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// A reskin shows a new name on the card; the real name can stay in small type.
+export function reskinFace(face, reskin, f = {}) {
+  const nn = String(reskin || '').trim();
+  if (!nn || nn === face.name) return face;
+  let text = face.oracle_text || '';
+  if (f.reskinRules !== false) {
+    const full = face.name, short = full.split(',')[0].trim(), nshort = nn.split(',')[0].trim();
+    text = text.replace(new RegExp(`\\b${reEsc2(full)}\\b`, 'g'), nn);
+    if (short.length >= 3 && short !== full) text = text.replace(new RegExp(`\\b${reEsc2(short)}\\b`, 'g'), nshort);
+  }
+  return { ...face, name: nn, oracle_text: text, originalName: face.name };
+}
+
+export async function renderFace(canvas, { face: face0, card, art, faceIndex = 0, frame = {}, reskin = '' }) {
   const f = { ...DEFAULT_FRAME, ...frame };
+  const face = reskinFace(face0, reskin, f);
   symbolOpts.source = f.symbolSource || 'scryfall';
   await loadSymbols();
   symbolOpts.shadow = f.symbolShadow;
@@ -709,6 +726,18 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
   ctx.textBaseline = 'middle';
   if (f.titleAlign === 'center') { ctx.textAlign = 'center'; titleText(ctx, f, name, px + 20 + nameArea / 2, ty + tH / 2 + 2, f.titleColor, f.titleEffect, accent); }
   else { ctx.textAlign = 'left'; titleText(ctx, f, name, px + 20, ty + tH / 2 + 2, f.titleColor, f.titleEffect, accent); }
+  // reskin: the real card name in small type under the name bar
+  if (face.originalName && f.originalName !== 'off') {
+    ctx.letterSpacing = '0px';
+    const os = Math.round(f.titleSize * 0.5), oy = ty + tH + 6;
+    fitLine(ctx, face.originalName, pw - 40, os, f.bodyFont, 600, 12);
+    const ow = ctx.measureText(face.originalName).width + 24, oh = Math.round(os * 1.35);
+    const ox = f.titleAlign === 'center' ? px + (pw - ow) / 2 : px + 14;
+    ctx.save(); rr(ctx, ox, oy, ow, oh, oh / 2); ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fill(); ctx.restore();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    fxText(ctx, face.originalName, ox + 12, oy + oh / 2 + 1, f.titleColor, { mode: 'none' }, accent);
+    ctx.letterSpacing = `${f.titleTracking}px`;
+  }
 
   // P/T or loyalty size (needed for the type bar when it sits there)
   let sw = 0, sh = 62;

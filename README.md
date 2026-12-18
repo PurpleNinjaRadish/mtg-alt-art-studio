@@ -24,6 +24,8 @@ Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**
 
 **Single card maker (Card tab):** make one card. Write your own (name, cost, type, rules, flavor, P/T, loyalty) or load a real card's text from Scryfall and change it. Upload art or have the AI paint it from a description, optionally matching your style reference, then edit it. Pick a frame preset, download a 300 DPI PNG, or add copies to your deck. Maker cards stay in the deck when you re-check the decklist, and they're saved with projects.
 
+**Reskin names:** give any card a reskin name, in its card view or in the card maker (each face of a double-faced card separately). It shows in the name bar, the real card name stays in small type under it, and the rules text uses the new name. Both are optional in the Frame tab.
+
 **Text effects:** the card name, type line, rules text and P/T each have their own effect (none, drop shadow, glow, outline, or outline + shadow), effect color and width (0–20 px).
 
 **Frame extras:** type line above the text box or at the bottom of the card, no text box (text on the art), a tall left-side text box for Sagas and Classes, loyalty badges for planeswalker abilities (plus a Planeswalker preset), and sliders for mana-cost and rules-text symbol size. *Changes apply to: Only this card* (Frame tab, or *Tweak this card's frame* in a card's view) gives a single card face its own settings on top of the all-cards frame. Fonts include 24 open-license families, among them lookalikes for classic card text (Crimson Text, Spectral) and titles (Spectral SC, Goudy 1911); you can also upload your own font files.
