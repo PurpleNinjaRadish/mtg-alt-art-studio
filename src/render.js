@@ -758,7 +758,7 @@ export async function renderFace(canvas, { face, card, art, faceIndex = 0, frame
     ctx.textAlign = 'left'; ctx.fillText('PLAYTEST PROXY · NOT FOR SALE', B + 8, fy);
     ctx.textAlign = 'right';
     const side = card?.dfc ? (faceIndex === 0 ? 'Front · ' : 'Back · ') : '';
-    ctx.fillText(`${side}AI art · Text: Scryfall`, W - B - 8, fy);
+    ctx.fillText(`${side}${card?.custom ? 'Custom card' : 'AI art · Text: Scryfall'}`, W - B - 8, fy);
   } else {
     ctx.save(); ctx.translate(Math.max(9, B / 2), H / 2); ctx.rotate(-Math.PI / 2);
     ctx.globalAlpha = 0.85; ctx.font = `400 13px "EB Garamond"`; ctx.textAlign = 'center';

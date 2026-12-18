@@ -250,7 +250,7 @@ async function checkDeck() {
       const card = found.get(e.name.toLowerCase());
       const old = prev.get(card.oracle_id || e.name.toLowerCase());
       return { key: e.name.toLowerCase(), entry: e, card, ...(old?.printMode ? { printMode: old.printMode, printVer: old.printVer } : {}) };
-    });
+    }).concat([...prev.values()].filter(d => d.custom));   // cards from the card maker stay
     LS.set('deck-v1', deck);
     const corrected = deck.filter(d => d.card.correctedFrom).length;
     st.textContent = `${countCards(deck.map(d => d.entry))} cards (${deck.length} unique) verified on Scryfall.` +
@@ -2305,11 +2305,133 @@ $('#testConn').addEventListener('click', async () => {
     }
   } catch (e) { st.textContent = 'Connection failed: ' + e.message; st.className = 'status err'; }
 });
+// ---------- single card maker ----------
+let maker = LS.get('maker-v1', { mode: 'custom', id: null, name: '', cost: '', type: '', rules: '', flavor: '', pow: '', tou: '', loy: '', prompt: '', preset: '', qty: 1 });
+const MK_ART = 'maker-art';
+const mkFields = { name: '#mkName', cost: '#mkCost', type: '#mkType', rules: '#mkRules', flavor: '#mkFlavor', pow: '#mkPow', tou: '#mkTou', loy: '#mkLoy', prompt: '#mkPrompt' };
+const COLOR_OF = { W: 'W', U: 'U', B: 'B', R: 'R', G: 'G' };
+function mkCard() {
+  const cols = [...new Set([...(maker.cost || '').toUpperCase().matchAll(/\{([^}]+)\}/g)].flatMap(m => m[1].split('/')).filter(x => COLOR_OF[x]))];
+  const id = 'mk-' + (maker.id || 'draft');
+  const face = { name: maker.name || 'Untitled card', mana_cost: maker.cost || '', type_line: maker.type || '', oracle_text: maker.rules || '', flavor_text: maker.flavor || '',
+    power: maker.pow !== '' ? maker.pow : null, toughness: maker.tou !== '' ? maker.tou : null, loyalty: maker.loy !== '' ? maker.loy : null, defense: null, colors: cols };
+  return { id, oracle_id: id, name: face.name, layout: 'normal', dfc: false, color_identity: cols, set: '', collector_number: '', faces: [face], custom: true };
+}
+function mkFrame() {
+  if (!maker.preset) return frame;
+  if (maker.preset.startsWith('u:')) return { ...DEFAULT_FRAME, ...(userPresets[maker.preset.slice(2)] || {}) };
+  return { ...DEFAULT_FRAME, ...(FRAME_PRESETS[maker.preset]?.values || {}) };
+}
+function mkSave() { LS.set('maker-v1', maker); }
+function mkSay(t, err = false) { $('#mkStatus').textContent = t; $('#mkStatus').className = 'status' + (err ? ' err' : ''); }
+let mkCanvas = document.createElement('canvas'), mkTimer;
+async function mkRender() {
+  const rec = await store.get(MK_ART);
+  const art = rec?.versions?.[rec.cur ?? 0] || null;
+  $('#mkVer').textContent = rec?.versions?.length ? `${(rec.cur ?? 0) + 1}/${rec.versions.length}` : 'no art yet';
+  const fr = mkFrame(); await ensureFonts(); await loadFonts(fr.titleFont, fr.bodyFont, fr.typeFont);
+  const card = mkCard();
+  await renderFace(mkCanvas, { face: card.faces[0], card, art, faceIndex: 0, frame: fr });
+  $('#mkPreview').src = mkCanvas.toDataURL('image/jpeg', 0.9);
+}
+const mkLater = () => { clearTimeout(mkTimer); mkTimer = setTimeout(() => mkRender().catch(e => mkSay(e.message, true)), 250); };
+function mkFill() {
+  $('#mkMode').value = maker.mode; $('#mkSf').hidden = maker.mode !== 'scryfall';
+  for (const [k, sel] of Object.entries(mkFields)) $(sel).value = maker[k] ?? '';
+  $('#mkQty').value = maker.qty || 1;
+  $('#mkPreset').innerHTML = '<option value="">My current frame (Frame tab)</option>' +
+    Object.entries(FRAME_PRESETS).map(([k, p]) => `<option value="${k}">${esc(p.label)}</option>`).join('') +
+    Object.keys(userPresets).map(k => `<option value="u:${esc(k)}">${esc(k)} (mine)</option>`).join('');
+  $('#mkPreset').value = maker.preset || '';
+}
+for (const [k, sel] of Object.entries(mkFields)) $(sel).addEventListener('input', e => { maker[k] = e.target.value; mkSave(); if (k !== 'prompt') mkLater(); });
+$('#mkMode').addEventListener('change', e => { maker.mode = e.target.value; mkSave(); $('#mkSf').hidden = maker.mode !== 'scryfall'; });
+$('#mkPreset').addEventListener('change', e => { maker.preset = e.target.value; mkSave(); mkLater(); });
+$('#mkQty').addEventListener('change', e => { maker.qty = Math.max(1, Math.min(99, +e.target.value || 1)); mkSave(); });
+let mkAc;
+$('#mkSearch').addEventListener('input', e => {
+  clearTimeout(mkAc); const q = e.target.value.trim(); if (q.length < 2) return;
+  mkAc = setTimeout(async () => { try { $('#mkNames').innerHTML = (await autocomplete(q)).map(n => `<option value="${esc(n)}">`).join(''); } catch { /* offline */ } }, 250);
+});
+$('#mkLoad').addEventListener('click', async () => {
+  const q = $('#mkSearch').value.trim(); if (!q) return;
+  mkSay('Looking it up on Scryfall…');
+  try {
+    const c = await fuzzyCard(q); if (!c) throw new Error('No card found with that name.');
+    const f = c.faces[0];
+    Object.assign(maker, { name: f.name, cost: f.mana_cost, type: f.type_line, rules: f.oracle_text, flavor: f.flavor_text || '', pow: f.power ?? '', tou: f.toughness ?? '', loy: f.loyalty ?? '' });
+    if (!maker.prompt) maker.prompt = '';
+    mkSave(); mkFill(); mkLater();
+    mkSay(`Loaded ${f.name}${c.dfc ? ' (front face)' : ''}. Change anything you like.`);
+  } catch (e) { mkSay('Lookup failed: ' + e.message, true); }
+});
+async function mkAddVersion(url) {
+  const rec = (await store.get(MK_ART)) || { versions: [], cur: 0 };
+  rec.versions.push(url); if (rec.versions.length > 6) rec.versions.shift();
+  rec.cur = rec.versions.length - 1; await store.set(MK_ART, rec); mkLater();
+}
+$('#mkUpload').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  await mkAddVersion(await downscale(await readFileAsDataURL(f), 1600, 'image/jpeg', 0.92)); mkSay('Art added.');
+});
+const mkStep = d => async () => { const rec = await store.get(MK_ART); if (!rec?.versions?.length) return; rec.cur = (rec.cur + d + rec.versions.length) % rec.versions.length; await store.set(MK_ART, rec); mkLater(); };
+$('#mkPrevV').addEventListener('click', mkStep(-1));
+$('#mkNextV').addEventListener('click', mkStep(1));
+async function mkAI(edit) {
+  const c = await refreshConn(); if (!c.ok) { mkSay(c.label, true); return; }
+  if (!(await spendGuard(1, 1, false, true))) return;
+  const rec = await store.get(MK_ART), cur = rec?.versions?.[rec.cur ?? 0];
+  if (edit && !cur) { mkSay('Add or generate art first, then edit it.', true); return; }
+  const card = mkCard();
+  const prompt = edit ? editPrompt(edit) : buildPrompt(card.faces[0], card, settings.stylePrompt, maker.prompt, $('#mkUseStyle').checked && !!styleRef);
+  const ref = edit ? cur : ($('#mkUseStyle').checked ? styleRef : null);
+  $('#mkGen').disabled = $('#mkEdit').disabled = true;
+  mkSay(edit ? 'Editing the art…' : 'Painting the art… (about 10–30 seconds)');
+  try {
+    const raw = await generateImage({ prompt, refImage: ref }, aiCtx(c));
+    await mkAddVersion(await downscale(await toDataUrl(raw), 1400, 'image/jpeg', 0.92));
+    mkSay(edit ? 'Edited. ‹ goes back to the earlier version.' : 'Done. Generate again for another take; ‹ › switch versions.');
+  } catch (e) { mkSay('AI failed: ' + e.message, true); }
+  finally { $('#mkGen').disabled = $('#mkEdit').disabled = false; }
+}
+$('#mkGen').addEventListener('click', () => mkAI(null));
+$('#mkEdit').addEventListener('click', () => { const t = $('#mkEditText').value.trim(); if (!t) { mkSay('Type what to change first.', true); return; } mkAI(t); });
+$('#mkDownload').addEventListener('click', async () => {
+  await mkRender();
+  const blob = await (await fetch(mkCanvas.toDataURL('image/png'))).blob();
+  const saved = await saveBlob(blob, `${fileSafe(maker.name || 'card')}.png`); refreshExportUI();
+  mkSay(`Saved to ${saved.where} (63×88 mm at 300 DPI).`);
+});
+$('#mkAdd').addEventListener('click', async () => {
+  if (!maker.name.trim()) { mkSay('Give the card a name first.', true); return; }
+  if (!maker.id) maker.id = Date.now().toString(36);
+  const card = mkCard();
+  const rec = await store.get(MK_ART);
+  if (rec?.versions?.length) await store.set(artKey(card, 0), { versions: [...rec.versions], cur: rec.cur ?? 0 });
+  if (maker.preset) cardFrames[cardFrameKey(card, 0)] = { ...mkFrame() };
+  else delete cardFrames[cardFrameKey(card, 0)];
+  LS.set('frame-card-v1', cardFrames);
+  const item = { key: 'custom:' + maker.id, custom: true, entry: { name: card.name, qty: maker.qty || 1 }, card };
+  const at = deck.findIndex(d => d.key === item.key);
+  if (at >= 0) deck[at] = { ...deck[at], ...item }; else deck.push(item);
+  LS.set('deck-v1', deck); frameVer++;
+  renderDeckList(); renderGrid(); updateArtStatus();
+  mkSave();
+  mkSay(at >= 0 ? `Updated “${card.name}” in your deck.` : `Added ${maker.qty || 1}× “${card.name}” to your deck. It prints with the rest; Add to deck again after changes to update it.`);
+});
+$('#mkClear').addEventListener('click', async () => {
+  if (!confirm('Start a new card? (Cards you added to the deck stay there.)')) return;
+  maker = { mode: maker.mode, id: null, name: '', cost: '', type: '', rules: '', flavor: '', pow: '', tou: '', loy: '', prompt: '', preset: maker.preset, qty: 1 };
+  await store.del(MK_ART); mkSave(); mkFill(); mkLater(); mkSay('');
+});
+mkFill();
+document.querySelector('[data-tab="maker"]').addEventListener('click', () => mkLater());
+
 // ---------- projects ----------
 // The working project lives in the usual places; saving copies it into one record
 // ("project:<id>") that can be opened again later or exported as a file.
-const PROJ_LS = ['deck-v1', 'deckText', 'extras', 'frame-v1', 'frame-card-v1'];
-const isProjKey = k => typeof k === 'string' && (k.startsWith('art:') || k.startsWith('print:') || k === 'cv-session' || k === 'styleRef');
+const PROJ_LS = ['deck-v1', 'deckText', 'extras', 'frame-v1', 'frame-card-v1', 'maker-v1'];
+const isProjKey = k => typeof k === 'string' && (k.startsWith('art:') || k.startsWith('print:') || k === 'cv-session' || k === 'styleRef' || k === 'maker-art');
 let projCur = LS.get('project-cur', null);            // { id, name } of the open project
 let projIndex = LS.get('projects-index', []);         // [{ id, name, savedAt, cards }]
 function showProjName() { $('#projName').textContent = projCur?.name || 'Untitled (not saved)'; }

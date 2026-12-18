@@ -15,6 +15,7 @@
   </header>
   <nav class="tabs" role="tablist">
     <button data-tab="deck" class="active">Deck</button>
+    <button data-tab="maker">Card</button>
     <button data-tab="convert">Convert</button>
     <button data-tab="style">Style</button>
     <button data-tab="art">Art</button>
@@ -48,6 +49,55 @@
     </section>
 
     <!-- CONVERT -->
+    <section id="tab-maker" class="tab">
+      <h2>Single card maker</h2>
+      <p class="hint">Make one card: a real card with Scryfall's text, or your own design. Upload art or have the AI paint it, then download it or add it to your deck.</p>
+      <div class="maker">
+        <div class="maker-prev">
+          <img id="mkPreview" class="zoomable" alt="Card preview" />
+          <div class="row">
+            <button id="mkDownload" class="btn primary">Download PNG</button>
+            <button id="mkAdd" class="btn">Add to deck</button>
+            <label class="lbl tiny">Copies <input type="number" id="mkQty" min="1" max="99" value="1" /></label>
+          </div>
+          <div id="mkStatus" class="status"></div>
+        </div>
+        <div class="maker-form">
+          <label class="lbl">Start from
+            <select id="mkMode"><option value="custom">My own card</option><option value="scryfall">A real card (Scryfall text)</option></select></label>
+          <div id="mkSf" hidden>
+            <div class="row tight">
+              <input type="text" id="mkSearch" list="mkNames" placeholder="Card name, e.g. Sol Ring" autocomplete="off" />
+              <datalist id="mkNames"></datalist>
+              <button id="mkLoad" class="btn">Load</button>
+            </div>
+            <p class="hint small">You can still change any text below after loading.</p>
+          </div>
+          <div class="grid2">
+            <label class="lbl">Name <input type="text" id="mkName" placeholder="Card name" /></label>
+            <label class="lbl">Mana cost <input type="text" id="mkCost" placeholder="{2}{G}{G}" /></label>
+            <label class="lbl">Type line <input type="text" id="mkType" placeholder="Creature — Elf Druid" /></label>
+            <label class="lbl">Power / toughness <span class="row tight"><input type="text" id="mkPow" placeholder="2" class="tiny-in" /> / <input type="text" id="mkTou" placeholder="2" class="tiny-in" /></span></label>
+            <label class="lbl">Loyalty <input type="text" id="mkLoy" placeholder="(planeswalkers)" /></label>
+          </div>
+          <label class="lbl">Rules text <textarea id="mkRules" rows="4" placeholder="{T}: Add {G}.&#10;Each ability on its own line."></textarea></label>
+          <label class="lbl">Flavor text <textarea id="mkFlavor" rows="2"></textarea></label>
+          <h3>Art</h3>
+          <div class="row tight">
+            <label class="file btn">Upload art<input type="file" id="mkUpload" accept="image/*" hidden /></label>
+            <button id="mkPrevV" class="btn ghost" aria-label="Previous version">‹</button><span id="mkVer" class="hint"></span><button id="mkNextV" class="btn ghost" aria-label="Next version">›</button>
+          </div>
+          <label class="lbl">Describe the art for the AI <textarea id="mkPrompt" rows="2" placeholder="e.g. an old elf druid in a glowing forest, painterly"></textarea></label>
+          <label class="check"><input type="checkbox" id="mkUseStyle" checked /> Match my style reference (Style tab)</label>
+          <div class="row tight"><button id="mkGen" class="btn">Generate art</button></div>
+          <label class="lbl">Edit this art (keep it, change one thing)
+            <span class="row tight"><input type="text" id="mkEditText" placeholder="e.g. add falling snow" /><button id="mkEdit" class="btn ghost">Apply</button></span></label>
+          <label class="lbl">Frame <select id="mkPreset"></select></label>
+          <button id="mkClear" class="btn ghost danger">Start a new card</button>
+        </div>
+      </div>
+    </section>
+
     <section id="tab-convert" class="tab">
       <h2>Convert card sheets</h2>
       <p class="hint">Upload PDF pages or images of cards (from Gemini, MPCFill or anywhere else). Each page is split into single cards, upscaled to 300 DPI and read on this device. Then each card is matched on Scryfall and its text is checked against Scryfall's.</p>

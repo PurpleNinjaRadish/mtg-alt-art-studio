@@ -241,3 +241,12 @@ body.adv-on .simple-only { display: none !important; }
 .ko-prev { flex: 0 0 auto; max-width: 200px; }
 #koCanvas { width: 186px; aspect-ratio: 63/88; border-radius: 8px; cursor: crosshair; display: block; background: #222; }
 .ko-wrap > div:last-child { flex: 1 1 220px; min-width: 0; }
+
+.maker { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+.maker-prev { flex: 0 1 320px; min-width: 240px; position: sticky; top: 8px; }
+.maker-prev img { width: 100%; aspect-ratio: 63/88; border-radius: 12px; display: block; background: #111; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+.maker-form { flex: 1 1 320px; min-width: 0; }
+.maker-form input[type=text], .maker-form textarea { width: 100%; box-sizing: border-box; }
+.tiny-in { width: 4.5em !important; }
+.lbl.tiny input { width: 4.5em; }
+@media (max-width: 700px) { .maker-prev { position: static; flex-basis: 100%; } .maker-prev img { max-width: 300px; margin: 0 auto; } }
