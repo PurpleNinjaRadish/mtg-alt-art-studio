@@ -1,6 +1,6 @@
 {
   "appId": "io.github.purpleninjaradish.altartstudio",
-  "appName": "Alt-Art Studio",
+  "appName": "Azorize",
   "webDir": "dist",
   "android": { "allowMixedContent": true },
   "server": { "androidScheme": "https", "cleartext": true }

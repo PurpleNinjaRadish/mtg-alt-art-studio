@@ -1,7 +1,7 @@
 {
   "name": "mtg-alt-art-studio",
   "version": "1.0.0",
-  "description": "MTG Alt-Art Deck Studio: Scryfall-verified text, Nano Banana art, duplex print PDFs",
+  "description": "Azorize: Scryfall-verified text, Nano Banana art, duplex print PDFs",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

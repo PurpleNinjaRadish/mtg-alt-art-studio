@@ -208,4 +208,4 @@ const server = http.createServer(async (req, res) => {
   return serveStatic(req, res, pathname);
 });
 
-server.listen(PORT, () => console.log(`Alt-Art Studio on :${PORT}${MPC_SERVER ? ' · MPC Autofill ✓' : ''} · keys: Gemini ${KEY ? '✓' : '–'} OpenAI ${OPENAI_KEY ? '✓' : '–'} OpenRouter ${OPENROUTER_KEY ? '✓' : '–'}${TOKEN ? ' · access code on' : ''}`));
+server.listen(PORT, () => console.log(`Azorize on :${PORT}${MPC_SERVER ? ' · MPC Autofill ✓' : ''} · keys: Gemini ${KEY ? '✓' : '–'} OpenAI ${OPENAI_KEY ? '✓' : '–'} OpenRouter ${OPENROUTER_KEY ? '✓' : '–'}${TOKEN ? ' · access code on' : ''}`));

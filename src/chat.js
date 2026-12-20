@@ -70,7 +70,7 @@ async function openaiStyleChat({ system, messages, json }, ctx) {
     msgs.push({ role: m.role, content: content.length === 1 ? content[0].text : content });
   }
   const headers = { 'Content-Type': 'application/json', ...(ctx.useServer ? (ctx.token ? { 'X-Studio-Token': ctx.token } : {}) : { Authorization: `Bearer ${key}` }) };
-  if (isOR) headers['X-Title'] = 'MTG Alt-Art Deck Studio';
+  if (isOR) headers['X-Title'] = 'Azorize';
   const body = { model: ctx.model, messages: msgs };
   if (json) body.response_format = { type: 'json_object' };
   const j = await readJson(await fetch(`${base}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body) }));

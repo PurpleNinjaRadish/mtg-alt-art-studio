@@ -1,4 +1,19 @@
-# MTG Alt-Art Deck Studio
+# Azorize
+
+*Read · Learn · Create · Play.* Reading the card explains the card. (Azorize is a working name.)
+
+**Layout:** the app opens on **Home**, which has a *Continue* card for your current project and one button per mode. Inside a mode, the pills on top switch sections and the bar at the bottom switches modes. Each mode has its own color on a black and gold theme:
+
+| Mode | Sections |
+|---|---|
+| **Build** (blue) | AI deck builder, Deck list |
+| **Create** (red) | Art, Style, Frame, Single card, Convert |
+| **Print** (white) | Print sheets, gold paper, PDF / MPC export |
+| **Collection** (green) | What you own, what to buy, Google Drive link |
+| **Judge** (gold) | Rules judge with camera and voice |
+
+Settings (gear icon) holds the API keys and the *Advanced mode* switch. On Android, Back goes to the previous section, then Home, then leaves the app.
+
 
 Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**:
 

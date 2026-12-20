@@ -77,7 +77,7 @@ import('@capacitor/app').then(({ App }) => {
     const prev = tabTrail.pop();
     if (prev) { showTab(prev, { fromBack: true }); return; }
     const cur = document.querySelector('.tab.active')?.id;
-    if (cur && cur !== 'tab-deck') { showTab('deck', { fromBack: true }); return; }
+    if (cur && cur !== 'tab-home') { showTab('home', { fromBack: true }); return; }
     App.minimizeApp();
   });
 }).catch(() => {});
@@ -185,14 +185,59 @@ async function thumbFor(item, fi) {
   return thumbs.get(tk);
 }
 
-// ---------- tabs ----------
-document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
-const tabTrail = [];   // tabs visited, for the Android Back button
+// ---------- modes and sections ----------
+// Home picks a mode; inside a mode the pills switch sections and the bottom bar switches modes.
+const MODES = {
+  build: { label: 'Build', sections: [['ai-deck', 'AI builder'], ['deck', 'Deck list']] },
+  create: { label: 'Create', sections: [['art', 'Art'], ['style', 'Style'], ['frame', 'Frame'], ['maker', 'Single card'], ['convert', 'Convert']] },
+  print: { label: 'Print', sections: [['print', 'Print']] },
+  collection: { label: 'Collection', sections: [['collection', 'Collection']] },
+  judge: { label: 'Judge', sections: [['ai-judge', 'Rules judge']] },
+};
+const SECTION_MODE = {};
+for (const [m, d] of Object.entries(MODES)) for (const [k] of d.sections) SECTION_MODE[k] = m;
+let aiSub = 'deck';
+const navMem = LS.get('nav-v1', {});      // last section per mode, and the last place worked in
+function goMode(m) { showTab(navMem[m] && SECTION_MODE[navMem[m]] === m ? navMem[m] : MODES[m].sections[0][0]); }
+function curKey() {
+  const t = document.querySelector('.tab.active')?.id?.replace('tab-', '');
+  return t === 'ai' ? 'ai-' + aiSub : t;
+}
+function updateChrome(key) {
+  const mode = SECTION_MODE[key] || null;
+  const home = key === 'home';
+  document.body.dataset.mode = mode || (key === 'settings' ? 'settings' : 'home');
+  $('#modeHeader').hidden = home; $('#modeBar').hidden = home || key === 'settings';
+  $('#hdrMode').textContent = mode ? MODES[mode].label : key === 'settings' ? 'Settings' : '';
+  try { $('#hdrProject').textContent = projCur?.name || 'Untitled'; } catch { /* projects not set up yet */ }
+  const secs = mode ? MODES[mode].sections : [];
+  $('#modePills').hidden = secs.length < 2;
+  $('#modePills').innerHTML = secs.length < 2 ? '' : secs.map(([k, l]) => `<button role="tab" data-sec="${k}" class="${k === key ? 'on' : ''}" aria-selected="${k === key}">${l}</button>`).join('');
+  document.querySelectorAll('#modeBar [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  if (mode) { navMem[mode] = key; navMem.last = key; LS.set('nav-v1', navMem); }
+}
+$('#modePills').addEventListener('click', e => { const b = e.target.closest('[data-sec]'); if (b) showTab(b.dataset.sec); });
+document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => goMode(b.dataset.mode)));
+document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.go)));
+$('#goHome').addEventListener('click', () => showTab('home'));
+$('#goSettings').addEventListener('click', () => showTab('settings'));
+$('#homeContinue').addEventListener('click', () => showTab(deck.length ? (navMem.last || 'art') : 'deck'));
+function renderHome() {
+  $('#hcName').textContent = projCur?.name || (deck.length ? 'Untitled (not saved)' : 'New project');
+  const n = deck.reduce((t, d) => t + d.entry.qty, 0);
+  const need = coll.sources.length ? deck.reduce((t, d) => t + needOf(d), 0) : null;
+  $('#hcSub').textContent = deck.length ? `${n} cards${need != null ? ` · need ${need}` : ''}` : 'Start by pasting a decklist';
+}
+const tabTrail = [];   // places visited, for the Android Back button
 function showTab(t, { fromBack = false } = {}) {
-  const cur = document.querySelector('.tab.active')?.id?.replace('tab-', '');
+  if (t === 'ai') t = 'ai-' + aiSub;
+  const cur = curKey();
   if (!fromBack && cur && cur !== t) { tabTrail.push(cur); if (tabTrail.length > 30) tabTrail.shift(); }
-  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
-  document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + t));
+  if (t.startsWith('ai-')) { aiSub = t.slice(3); setAiSub(aiSub); }
+  const sec = t.startsWith('ai-') ? 'ai' : t;
+  document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + sec));
+  updateChrome(t);
+  try { if (t === 'home') renderHome(); if (t === 'maker') mkLater(); } catch { /* still starting up */ }
   if (t === 'art') renderGrid();
   if (t === 'frame') initFramePreview();
   if (t === 'convert') { renderCvList(); refreshExportUI(); }
@@ -1058,7 +1103,7 @@ async function sendToGemini(e) {
       else { await saveBlob(blob, fname); window.open('https://gemini.google.com/app', '_blank', 'noopener'); }
     }
     st.className = 'status';
-    st.textContent = `${copied ? 'Prompt copied. ' : ''}Sent “${e.card.name}” to Gemini. Bring the fixed image back with Share › Alt-Art Studio, Load fixed image, or Paste image.`;
+    st.textContent = `${copied ? 'Prompt copied. ' : ''}Sent “${e.card.name}” to Gemini. Bring the fixed image back with Share › Azorize, Load fixed image, or Paste image.`;
   } catch (err) {
     if (/cancel|abort/i.test(err.message || err.name)) { st.textContent = 'Share cancelled.'; return; }
     st.textContent = 'Could not open the share sheet: ' + err.message; st.className = 'status err';
@@ -1131,7 +1176,7 @@ $('#cvvPaste').addEventListener('click', async () => {
     st.textContent = 'The app wasn’t allowed to read the clipboard. Save the image and use Load fixed image instead.'; st.className = 'status err';
   }
 });
-// ---------- Share to Alt-Art Studio ----------
+// ---------- Share to Azorize ----------
 // Anything shared or opened into the app: decklists (.txt/.csv/plain text) go to Deck,
 // PDFs and images go to Convert, and an image can also be a fix for a card waiting on Gemini.
 const DECK_EXT = /\.(txt|csv|dek|dec|mwdeck|text)$/i, IMG_EXT = /\.(png|jpe?g|webp|gif|bmp)$/i;
@@ -1148,7 +1193,7 @@ const mimeFor = (name, kind) => kind === 'pdf' ? 'application/pdf' : /png$/i.tes
 
 async function applyDecklist(text, label) {
   if (looksLikeCollection(text) && confirm(`“${label}” looks like a collection export.\n\nOK = add it to My collection\nCancel = use it as a decklist`)) {
-    await importCollection(text, label); showTab('deck'); $('#collBox').open = true; return;
+    await importCollection(text, label); showTab('collection'); return;
   }
   const isCsv = looksLikeCsv(text, label);
   const conv = isCsv ? csvToDecklist(text) : { text: text.trim(), count: text.trim().split(/\n/).length, format: 'text' };
@@ -2277,7 +2322,7 @@ async function exportMpcOrder() {
     const cardXml = m => [...m.entries()].map(([path, v]) => `    <card>\n      <id>${x(path)}</id>\n      <sourceType>Local File</sourceType>\n      <slots>${v.slots.join(',')}</slots>\n      <name>${x(path.split('/').pop())}</name>\n      <query>${x(v.name.toLowerCase())}</query>\n    </card>`).join('\n');
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<order>\n  <details>\n    <quantity>${raw.length}</quantity>\n    <stock>(S30) Standard Smooth</stock>\n    <foil>false</foil>\n  </details>\n  <fronts>\n${cardXml(fronts)}\n  </fronts>\n  <backs>\n${cardXml(backs)}\n  </backs>\n  <cardback>${x(cardBackPath)}</cardback>\n</order>\n`;
     zip.file('order.xml', xml);
-    zip.file('READ ME.txt', `MPC Autofill order made by MTG Alt-Art Deck Studio\n\n1. Unzip this folder.\n2. Put the MPC Autofill desktop tool (autofill.exe / autofill) in this folder.\n3. Run it and pick order.xml. It uploads the images in "cards" to MakePlayingCards and fills your project.\n\nCards: ${raw.length}. Images include a 1/8 inch bleed. Every card is marked as a playtest proxy, not for sale.\n`);
+    zip.file('READ ME.txt', `MPC Autofill order made by Azorize\n\n1. Unzip this folder.\n2. Put the MPC Autofill desktop tool (autofill.exe / autofill) in this folder.\n3. Run it and pick order.xml. It uploads the images in "cards" to MakePlayingCards and fills your project.\n\nCards: ${raw.length}. Images include a 1/8 inch bleed. Every card is marked as a playtest proxy, not for sale.\n`);
     const blob = await zip.generateAsync({ type: 'blob' });
     const saved = await saveBlob(blob, 'alt-art-mpc-order.zip'); refreshExportUI();
     st.textContent = `Saved an MPC Autofill order (${raw.length} cards, ${files.size} images) to ${saved.where}.`;
@@ -2453,7 +2498,6 @@ $('#mkClear').addEventListener('click', async () => {
   await store.del(MK_ART); mkSave(); mkFill(); mkLater(); mkSay('');
 });
 mkFill();
-document.querySelector('[data-tab="maker"]').addEventListener('click', () => mkLater());
 
 // ---------- my collection & what to buy ----------
 let coll = { sources: [] };          // [{ id, label, kind, at, total, map: { normName: qty } }]
@@ -2642,10 +2686,11 @@ function fillChatModels() {
 fillChatModels();
 $('#chatProvider').addEventListener('change', e => { settings.chatProvider = e.target.value; settings.chatModel = ''; saveSettings(); fillChatModels(); });
 $('#chatModel').addEventListener('change', e => { settings.chatModel = e.target.value.trim(); saveSettings(); });
-document.querySelectorAll('[data-ai]').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('[data-ai]').forEach(x => x.classList.toggle('active', x === b));
-  $('#aiDeck').hidden = b.dataset.ai !== 'deck'; $('#aiJudge').hidden = b.dataset.ai !== 'judge';
-}));
+function setAiSub(v) {
+  document.querySelectorAll('[data-ai]').forEach(x => x.classList.toggle('active', x.dataset.ai === v));
+  $('#aiDeck').hidden = v !== 'deck'; $('#aiJudge').hidden = v !== 'judge';
+}
+document.querySelectorAll('[data-ai]').forEach(b => b.addEventListener('click', () => showTab('ai-' + b.dataset.ai)));
 
 // ----- deck builder -----
 let dbHist = LS.get('ai-deck-chat', []);
@@ -2812,7 +2857,7 @@ const PROJ_LS = ['deck-v1', 'deckText', 'extras', 'frame-v1', 'frame-card-v1', '
 const isProjKey = k => typeof k === 'string' && (k.startsWith('art:') || k.startsWith('print:') || k === 'cv-session' || k === 'styleRef' || k === 'maker-art');
 let projCur = LS.get('project-cur', null);            // { id, name } of the open project
 let projIndex = LS.get('projects-index', []);         // [{ id, name, savedAt, cards }]
-function showProjName() { $('#projName').textContent = projCur?.name || 'Untitled (not saved)'; }
+function showProjName() { $('#projName').textContent = projCur?.name || 'Untitled (not saved)'; $('#hdrProject').textContent = projCur?.name || 'Untitled'; }
 showProjName();
 async function snapshot(name, id) {
   const idb = {};
@@ -2907,7 +2952,7 @@ $('#projImport').addEventListener('change', async e => {
     if (projIndex.some(p => p.name === rec.name)) rec.name += ' (imported)';
     await store.set('project:' + rec.id, rec); indexProject(rec); renderProjects();
     st.className = 'status'; st.textContent = `Imported “${rec.name}”. Tap Open to work on it.`;
-  } catch { st.className = 'status err'; st.textContent = 'That file isn’t an Alt-Art Studio project.'; }
+  } catch { st.className = 'status err'; st.textContent = 'That file isn’t an Azorize project.'; }
 });
 
 // ---------- new project ----------
@@ -2951,3 +2996,6 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
   if (settings.provider === 'openrouter') loadOrModels();
   showBack();
 })();
+
+// ---------- start on Home (unless something already opened a section) ----------
+if (curKey() === 'home') { updateChrome('home'); renderHome(); }

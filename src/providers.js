@@ -40,7 +40,7 @@ const authHeaders = (ctx, key) => ctx.useServer
 // ---------- OpenRouter ----------
 async function openrouterImage({ prompt, refImage, model }, ctx) {
   const base = ctx.useServer ? `${trimBase(ctx.serverBase)}/api/openrouter` : `${OR}/api/v1`;
-  const headers = { 'Content-Type': 'application/json', ...authHeaders(ctx, ctx.openrouterKey), 'X-Title': 'MTG Alt-Art Deck Studio' };
+  const headers = { 'Content-Type': 'application/json', ...authHeaders(ctx, ctx.openrouterKey), 'X-Title': 'Azorize' };
   const body = { model, prompt, aspect_ratio: '3:4', n: 1 };
   if (refImage) body.input_references = [{ type: 'image_url', image_url: { url: refImage } }];
   let res = await fetch(`${base}/images`, { method: 'POST', headers, body: JSON.stringify(body) });
@@ -91,7 +91,7 @@ export async function startOpenRouterLogin() {
     method = 'S256';
   }
   localStorage.setItem('or-pkce', JSON.stringify({ verifier, method, at: Date.now() }));
-  const params = new URLSearchParams({ code_challenge: challenge, code_challenge_method: method, key_label: 'MTG Alt-Art Deck Studio' });
+  const params = new URLSearchParams({ code_challenge: challenge, code_challenge_method: method, key_label: 'Azorize' });
   if (isNative()) {
     const { Browser } = await import('@capacitor/browser');
     await Browser.open({ url: `${OR}/auth?${params}` });
