@@ -46,6 +46,27 @@
           <button id="newProject" class="btn ghost danger" title="Clear the deck, art and converted cards to start over">New project</button>
       </div>
       <div id="deckStatus" class="status"></div>
+      <details class="card-box coll-box" id="collBox">
+        <summary><strong>My collection &amp; what to buy</strong> <span id="collTag" class="badge"></span></summary>
+        <p class="hint small">Import your collection from ManaBox, Moxfield, Archidekt or Mythic Tools using its <em>Export → CSV</em> option, then open or share the file here. A plain list like “4 Lightning Bolt” works too. The app compares it with your deck, shows what you still need, and prices it.</p>
+        <div class="row tight">
+          <label class="file btn">Import collection file<input type="file" id="collFile" accept=".csv,.txt,text/*" multiple hidden /></label>
+          <button id="collPasteBtn" class="btn ghost">Paste a list</button>
+        </div>
+        <div id="collPasteWrap" hidden>
+          <textarea id="collPaste" rows="4" placeholder="4 Lightning Bolt&#10;1 Sol Ring"></textarea>
+          <button id="collPasteAdd" class="btn">Add to my collection</button>
+        </div>
+        <div id="collSources" class="chips"></div>
+        <div id="collSummary" class="coll-summary"></div>
+        <div class="row tight">
+          <button id="collPrice" class="btn">Price what I need</button>
+          <button id="collCopy" class="btn ghost">Copy buy list</button>
+          <a id="collTcg" class="btn ghost" target="_blank" rel="noopener">TCGplayer mass entry</a>
+        </div>
+        <div id="collTable"></div>
+        <p class="hint small">If you track the same cards in more than one app, they aren't counted twice: each card counts the highest number found in any one file. Prices: Scryfall's cheapest printing (TCGplayer market) and Card Kingdom's cheapest in-stock copy. Card Kingdom prices work in the Android app or with the Docker server; the plain web version links to Card Kingdom instead.</p>
+      </details>
       <div id="deckList" class="decklist"></div>
     </section>
 
@@ -443,6 +464,8 @@
             <div>
               <label class="lbl">Card backs
                 <select id="pBackMode"><option value="all">Card back on every card</option><option value="dfc">No card back — only double-faced cards print a back</option><option value="none">No backs at all</option></select></label>
+              <label class="lbl">Proxies
+                <select data-p="proxyMode"><option value="all">Proxy every card</option><option value="missing">Only cards I don't own (uses My collection)</option></select></label>
               <label class="lbl">Cards to print
                 <select data-p="which"><option value="all">All cards</option><option value="dfc">Only double-faced cards</option><option value="single">Only single-faced cards</option></select></label>
               <label class="check"><input type="checkbox" data-p="varyArt" /> Copies use different art versions</label>
@@ -628,6 +651,7 @@
         <a id="viewerLink" target="_blank" rel="noopener">View on Scryfall ↗</a>
         <label class="lbl" id="vPrintWrap" hidden>Print this card as
           <select id="vPrintMode"><option value="image">Imported card image</option><option value="frame">Rebuilt frame (Scryfall text)</option></select></label>
+        <label class="lbl">Copies I already own <span class="row tight"><input type="number" id="vOwn" min="0" max="99" class="tiny-in" /><span id="vOwnHint" class="hint small"></span><button id="vOwnReset" class="btn ghost" hidden>Use my collection</button></span></label>
         <label class="lbl">Reskin name (shown on the card; the real name stays in small type)
           <input type="text" id="vReskin" autocomplete="off" /></label>
         <label class="lbl">Direction for this card's art

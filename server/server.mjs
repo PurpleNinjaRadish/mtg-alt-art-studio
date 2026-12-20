@@ -95,6 +95,23 @@ async function proxyGemini(req, res, model) {
   }
 }
 
+let ckCache = null;
+const ckNorm = n => String(n || '').split(' // ')[0].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+async function ckMap() {
+  if (ckCache && Date.now() - ckCache.at < 12 * 3600e3) return ckCache.map;
+  const r = await fetch('https://api.cardkingdom.com/api/v2/pricelist', { headers: { 'User-Agent': 'mtg-alt-art-studio' } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json(), base = (j.meta?.base_url || 'https://www.cardkingdom.com/').replace(/\/?$/, '/'), map = {};
+  for (const x of j.data || []) {
+    if (String(x.is_foil) === 'true' || !(x.qty_retail > 0)) continue;
+    const p = parseFloat(x.price_retail); if (!(p > 0)) continue;
+    const k = ckNorm(x.name);
+    if (!map[k] || p < map[k].usd) map[k] = { usd: p, url: base + String(x.url || '').replace(/^\//, ''), edition: x.edition };
+  }
+  ckCache = { at: Date.now(), map };
+  return map;
+}
+
 async function serveStatic(req, res, pathname) {
   let p = normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '');
   let file = join(ROOT, p);
@@ -115,7 +132,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/api/')) {
     cors(res);
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, mpc: !!MPC_SERVER, tokenRequired: !!TOKEN });
+    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, mpc: !!MPC_SERVER, ck: true, tokenRequired: !!TOKEN });
     // MPC Autofill search, passed to the backend set in MPC_SERVER
     const mp = pathname.match(/^\/api\/mpc\/(editorSearch|cards|sources)$/);
     if (mp) {
@@ -127,6 +144,15 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') || 'application/json' });
         return res.end(Buffer.from(await r.arrayBuffer()));
       } catch (e) { return json(res, 502, { error: { message: 'Could not reach the MPC Autofill server: ' + e.message } }); }
+    }
+    // Card Kingdom prices: their public price list, cached for 12 hours
+    if (pathname === '/api/ck-prices' && req.method === 'POST') {
+      if (TOKEN && req.headers['x-studio-token'] !== TOKEN) return json(res, 401, { error: { message: 'Wrong or missing server access code.' } });
+      try {
+        const { names = [] } = JSON.parse(await readBody(req) || '{}');
+        const map = await ckMap();
+        return json(res, 200, { prices: Object.fromEntries(names.slice(0, 500).map(n => [n, map[n]]).filter(([, v]) => v)) });
+      } catch (e) { return json(res, 502, { error: { message: 'Could not get Card Kingdom prices: ' + e.message } }); }
     }
     // card / symbol images from a short list of hosts
     if (pathname === '/api/img' && req.method === 'GET') {

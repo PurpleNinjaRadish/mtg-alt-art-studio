@@ -14,6 +14,7 @@ import { buildPdf, layout as printLayout, addBleed, previewSVG, PRINT_BASE, BUIL
 import { matchFrame } from './frameMatch.js';
 import { patchText, patchFace, PATCH_BASE } from './patch.js';
 import { scryfallArts, mpcArts, imageData, toCardImage } from './artfind.js';
+import { parseCollection, looksLikeCollection, normName, scryfallCheapest, cardKingdomPrices, ckSearchUrl, tcgMassEntry } from './collection.js';
 import { chat, CHAT_MODELS, DECK_SYSTEM, JUDGE_SYSTEM, extractDeck } from './chat.js';
 import { listen, speak, stopSpeaking, canListen } from './voice.js';
 import * as store from './store.js';
@@ -267,6 +268,7 @@ async function checkDeck() {
 }
 
 function renderDeckList(notFound = []) {
+  try { renderCollection(); } catch { /* not ready yet */ }
   const list = $('#deckList');
   const bad = notFound.map(e => `<div class="dl-item"><span class="q">${e.qty}×</span>
       <input value="${esc(e.name)}" data-fix="${esc(e.name)}" aria-label="Fix card name" />
@@ -1144,6 +1146,9 @@ function sniffKind(name, bytes) {
 const mimeFor = (name, kind) => kind === 'pdf' ? 'application/pdf' : /png$/i.test(name) ? 'image/png' : /webp$/i.test(name) ? 'image/webp' : /gif$/i.test(name) ? 'image/gif' : 'image/jpeg';
 
 async function applyDecklist(text, label) {
+  if (looksLikeCollection(text) && confirm(`“${label}” looks like a collection export.\n\nOK = add it to My collection\nCancel = use it as a decklist`)) {
+    await importCollection(text, label); showTab('deck'); $('#collBox').open = true; return;
+  }
   const isCsv = looksLikeCsv(text, label);
   const conv = isCsv ? csvToDecklist(text) : { text: text.trim(), count: text.trim().split(/\n/).length, format: 'text' };
   if (!conv.text) { alert(`“${label}” doesn't look like a decklist.`); return; }
@@ -1602,6 +1607,9 @@ async function refreshViewer() {
   $('#vPrintWrap').hidden = !hasImport;
   $('#vCheck').hidden = !(hasImport && d.printMode === 'image');
   $('#vSwapWrap').hidden = !d.card.dfc; $('#vSwap').checked = !!d.swapFaces;
+  const fromColl = d.custom ? 0 : collOwned(d.card);
+  $('#vOwn').value = ownedOf(d); $('#vOwnReset').hidden = d.ownOverride == null;
+  $('#vOwnHint').textContent = `of ${d.entry.qty} in the deck${coll.sources.length ? ` · collection says ${fromColl}` : ''}`;
   $('#vReskin').value = d.reskin?.[fi] || ''; $('#vReskin').placeholder = `e.g. a new name instead of “${d.card.faces[fi].name}”`;
   if (hasImport) $('#vPrintMode').value = d.printMode === 'image' ? 'image' : 'frame';
   $('#viewerImg').src = await renderFaceURL(d, fi, { scale: 0.6 });
@@ -1760,6 +1768,12 @@ async function checkCardImages(list) {
   cvStatus(`Checked ${added.length} card image(s) against Scryfall. Open a card to compare, then use Patch text to fix it and “Add to deck”.`);
   return true;
 }
+$('#vOwn').addEventListener('change', e => {
+  const d = deck[viewer.i]; if (!d) return;
+  d.ownOverride = Math.max(0, Math.min(99, parseInt(e.target.value, 10) || 0)); LS.set('deck-v1', deck);
+  $('#vOwnReset').hidden = false; renderCollection(); renderPrintUI();
+});
+$('#vOwnReset').addEventListener('click', () => { const d = deck[viewer.i]; if (!d) return; delete d.ownOverride; LS.set('deck-v1', deck); refreshViewer(); renderCollection(); renderPrintUI(); });
 let reskinTimer;
 $('#vReskin').addEventListener('input', e => {
   const d = deck[viewer.i]; if (!d) return;
@@ -2025,7 +2039,7 @@ function renderPrintUI() {
   $('#pBackMode').value = P.duplex === false ? 'none' : P.backMode;
   const L = printLayout(P), pg = pageSize(P);
   $('#pPreview').innerHTML = previewSVG(P);
-  const n = deck.filter(d => (P.which === 'dfc' ? d.card.dfc : P.which === 'single' ? !d.card.dfc : true)).reduce((t, d) => t + d.entry.qty, 0);
+  const n = deck.filter(d => (P.which === 'dfc' ? d.card.dfc : P.which === 'single' ? !d.card.dfc : true)).reduce((t, d) => t + (P.proxyMode === 'missing' ? needOf(d) : d.entry.qty), 0);
   $('#pSummary').textContent = `${(PAGES_LABEL[P.page] || 'Custom')} ${P.orientation}, ${Math.round(pg.w)}×${Math.round(pg.h)} mm · ${L.cols}×${L.rows} = ${L.per} cards per page` +
     (P.bleed ? ` · ${P.bleed} mm bleed` : '') + (P.gap ? ` · ${P.gap} mm gaps` : '') + (n ? ` · your deck: ${n} cards on ${Math.ceil(n / L.per)} page(s)` : '');
 }
@@ -2130,7 +2144,8 @@ async function deckSlots(st, limit = 0, forPdf = false) {
   for (const d of deck) {
     if (which === 'dfc' && !d.card.dfc) continue;
     if (which === 'single' && d.card.dfc) continue;
-    for (let n = 0; n < d.entry.qty; n++) slots.push({ d, n });
+    const copies = P.proxyMode === 'missing' ? needOf(d) : d.entry.qty;
+    for (let n = 0; n < copies; n++) slots.push({ d, n });
   }
   const use = limit ? slots.slice(0, limit) : slots;
   const face = async (d, fi, n, k, isBack = false) => {
@@ -2438,6 +2453,86 @@ $('#mkClear').addEventListener('click', async () => {
 });
 mkFill();
 document.querySelector('[data-tab="maker"]').addEventListener('click', () => mkLater());
+
+// ---------- my collection & what to buy ----------
+let coll = { sources: [] };          // [{ id, label, kind, at, total, map: { normName: qty } }]
+let collPrices = {};                 // normName -> { sf, ck }
+function collOwned(card) {
+  const keys = [normName(card.name), normName(card.faces?.[0]?.name)];
+  let best = 0;
+  for (const src of coll.sources) for (const k of keys) best = Math.max(best, src.map[k] || 0);
+  return best;
+}
+const ownedOf = d => (d.ownOverride != null ? d.ownOverride : d.custom ? 0 : collOwned(d.card));
+const needOf = d => Math.max(0, d.entry.qty - ownedOf(d));
+async function saveColl() { await store.set('collection-v1', coll); }
+async function importCollection(text, label) {
+  const r = parseCollection(text, label);
+  if (!r.total) { alert(`Couldn’t find any cards in “${label}”.`); return; }
+  coll.sources = coll.sources.filter(x => x.label !== label);
+  coll.sources.push({ id: Date.now().toString(36), label, kind: r.kind, at: Date.now(), total: r.total, map: r.map });
+  await saveColl(); renderCollection(); renderPrintUI();
+  $('#collSummary').insertAdjacentHTML('afterbegin', `<p class="hint small">Imported ${r.total} cards from ${esc(label)} (${r.kind}).</p>`);
+}
+function renderCollection() {
+  $('#collSources').innerHTML = coll.sources.map((x, i) => `<span class="chip">${esc(x.kind)}: ${esc(x.label)} · ${x.total} cards<button data-rmc="${i}" aria-label="Remove">×</button></span>`).join('');
+  const total = deck.reduce((t, d) => t + d.entry.qty, 0);
+  if (!deck.length) { $('#collSummary').textContent = coll.sources.length ? 'Check a decklist to see what you own and what you need.' : ''; $('#collTable').innerHTML = ''; $('#collTag').textContent = ''; return; }
+  const own = deck.reduce((t, d) => t + Math.min(d.entry.qty, ownedOf(d)), 0);
+  const needed = deck.filter(d => needOf(d) > 0);
+  const needN = needed.reduce((t, d) => t + needOf(d), 0);
+  $('#collTag').textContent = coll.sources.length || deck.some(d => d.ownOverride != null) ? `need ${needN}` : '';
+  let sfSum = 0, ckSum = 0, sfAll = true, ckAll = true;
+  const rows = needed.map(d => {
+    const p = collPrices[normName(d.card.name)] || {}, q = needOf(d);
+    if (p.sf?.usd) sfSum += p.sf.usd * q; else sfAll = false;
+    if (p.ck?.usd) ckSum += p.ck.usd * q; else ckAll = false;
+    const sf = p.sf === undefined ? '—' : p.sf?.usd ? `$${p.sf.usd.toFixed(2)}` : 'n/a';
+    const ck = p.ck === undefined ? `<a href="${ckSearchUrl(d.card.name)}" target="_blank" rel="noopener">search</a>` : p.ck?.usd ? `<a href="${esc(p.ck.url)}" target="_blank" rel="noopener">$${p.ck.usd.toFixed(2)}</a>` : `<a href="${ckSearchUrl(d.card.name)}" target="_blank" rel="noopener">n/a</a>`;
+    const tcg = p.sf?.tcg ? `<a href="${esc(p.sf.tcg)}" target="_blank" rel="noopener">${sf}</a>` : sf;
+    return `<tr><td>${esc(d.card.name)}${d.custom ? ' <span class="hint small">(custom)</span>' : ''}</td><td class="num">${q}</td><td class="num">${tcg}</td><td class="num">${ck}</td></tr>`;
+  }).join('');
+  const priced = Object.keys(collPrices).length > 0;
+  $('#collSummary').innerHTML = `You own <strong>${own}</strong> of <strong>${total}</strong> cards. You need <strong>${needN}</strong> more (${needed.length} different).` +
+    (priced ? ` Estimated cost: <strong>$${sfSum.toFixed(2)}</strong> (Scryfall / TCGplayer)${ckSum ? ` · <strong>$${ckSum.toFixed(2)}</strong> (Card Kingdom)` : ''}${!sfAll || (ckSum && !ckAll) ? ' · some prices missing' : ''}.` : '');
+  $('#collTable').innerHTML = needed.length ? `<table class="coll-table"><thead><tr><th>Card</th><th class="num">Need</th><th class="num">Scryfall</th><th class="num">Card Kingdom</th></tr></thead><tbody>${rows}</tbody></table>` : (coll.sources.length ? '<p>You own every card in this deck. 🎉</p>' : '');
+  const items = needed.filter(d => !d.custom).map(d => ({ qty: needOf(d), name: d.card.name }));
+  $('#collTcg').href = items.length ? tcgMassEntry(items) : '#';
+  $('#collTcg').hidden = $('#collCopy').hidden = $('#collPrice').hidden = !items.length;
+}
+$('#collFile').addEventListener('change', async e => {
+  for (const f of e.target.files) await importCollection(await f.text(), f.name);
+  e.target.value = '';
+});
+$('#collPasteBtn').addEventListener('click', () => { $('#collPasteWrap').hidden = !$('#collPasteWrap').hidden; });
+$('#collPasteAdd').addEventListener('click', async () => { const t = $('#collPaste').value.trim(); if (!t) return; await importCollection(t, 'Pasted list'); $('#collPaste').value = ''; $('#collPasteWrap').hidden = true; });
+$('#collSources').addEventListener('click', async e => { const b = e.target.closest('[data-rmc]'); if (!b) return; coll.sources.splice(+b.dataset.rmc, 1); await saveColl(); renderCollection(); renderPrintUI(); });
+$('#collPrice').addEventListener('click', async () => {
+  const needed = deck.filter(d => needOf(d) > 0 && !d.custom);
+  if (!needed.length) return;
+  const btn = $('#collPrice'); btn.disabled = true;
+  try {
+    let i = 0;
+    for (const d of needed) {
+      btn.textContent = `Pricing ${++i} of ${needed.length}…`;
+      const k = normName(d.card.name);
+      collPrices[k] = { ...(collPrices[k] || {}), sf: await scryfallCheapest(d.card.name) };
+      await new Promise(r => setTimeout(r, 110));          // stay under Scryfall's rate limit
+    }
+    btn.textContent = 'Card Kingdom prices…';
+    try {
+      const ck = await cardKingdomPrices(needed.map(d => d.card.name), { serverBase: studio.base, serverOk: !!studio.info?.ck, token: settings.token, store });
+      if (ck) for (const d of needed) { const k = normName(d.card.name); collPrices[k].ck = ck[k] || null; }
+    } catch (err) { console.warn(err); }
+    renderCollection();
+  } finally { btn.disabled = false; btn.textContent = 'Price what I need'; }
+});
+$('#collCopy').addEventListener('click', async () => {
+  const text = deck.filter(d => needOf(d) > 0 && !d.custom).map(d => `${needOf(d)} ${d.card.name}`).join('\n');
+  try { await navigator.clipboard.writeText(text); $('#collCopy').textContent = 'Copied ✓'; setTimeout(() => ($('#collCopy').textContent = 'Copy buy list'), 1800); }
+  catch { prompt('Copy your buy list:', text); }
+});
+store.get('collection-v1').then(c => { if (c?.sources) coll = c; renderCollection(); renderPrintUI(); }).catch(() => {});
 
 // ---------- AI: deck builder chat and rules judge ----------
 function md(text) {
