@@ -12,6 +12,7 @@
     <button class="round-btn" id="goHome" aria-label="Home"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg></button>
     <div class="mode-title"><span id="hdrProject" class="hdr-proj">Untitled</span><span id="hdrMode" class="hdr-mode">Build</span></div>
     <div id="conn" class="conn" title="Art generation connection">…</div>
+    <button class="round-btn con-btn" id="goConsole" aria-label="Console"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg><span class="con-badge" hidden></span></button>
     <button class="round-btn" id="goSettings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
   </header>
   <nav class="pills" id="modePills" role="tablist" hidden></nav>
@@ -22,6 +23,7 @@
       <div class="home-head">
         <span class="rtc-logo" role="img" aria-label="Azorize logo: RTC, ETC"><span><b>RTC</b><i></i><b>ETC</b></span></span>
         <div class="home-name"><h1>Azorize</h1><p>Read · Learn · Create · Play</p></div>
+        <button class="round-btn con-btn" data-go="console" aria-label="Console"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></svg><span class="con-badge" hidden></span></button>
         <button class="round-btn" data-go="settings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
       </div>
       <button class="home-continue" id="homeContinue">
@@ -129,6 +131,21 @@
         <div class="row tight"><button class="btn primary" id="anAI">Review my deck</button><span class="hint small">Uses your chat AI (small cost per review)</span></div>
         <div id="anAIOut" class="an-ai-out"></div>
       </div>
+    </section>
+
+    <!-- CONSOLE -->
+    <section id="tab-console" class="tab">
+      <p class="hint small">Everything the app did recently: AI requests and replies, network calls and errors. Keys and images are never stored here. When something goes wrong, tap <strong>Copy bug report</strong> and paste it to Claude.</p>
+      <div class="row tight con-actions">
+        <button class="btn primary" id="conCopy">Copy bug report</button>
+        <button class="btn" id="conSave">Save as file</button>
+        <button class="btn ghost" id="conClear">Clear</button>
+      </div>
+      <div class="con-filters" role="tablist">
+        <button data-cf="all" class="on">All</button><button data-cf="ai">AI</button><button data-cf="error">Errors</button><button data-cf="net">Network</button>
+      </div>
+      <label class="check small"><input type="checkbox" id="conFollow" checked /> Show new entries as they happen</label>
+      <div id="conList" class="con-list" aria-live="polite"></div>
     </section>
 
     <!-- COLLECTION -->
@@ -284,6 +301,7 @@
         <div class="row">
           <button id="cvSplit" class="btn primary" disabled>Split into cards</button>
           <label class="check adv"><input type="checkbox" id="cvAutoRead" checked /> Read &amp; match automatically</label>
+          <label class="check"><input type="checkbox" id="cvSkipDup" checked /> Skip duplicate cards</label>
         </div>
         <div id="cvPages" class="cv-pages"></div>
       </div>
@@ -295,6 +313,7 @@
         <button id="cvStop" class="btn ghost" hidden>Stop</button>
         <label class="lbl inline">Set all to
           <select id="cvModeAll"><option value="">—</option><option value="auto">Best choice per card</option><option value="patch">Patch text (keep original frame)</option><option value="rebuild">Rebuild with Scryfall text</option><option value="original">Keep original (upscaled)</option><option value="aifix">AI-fixed image (API or Gemini app)</option></select></label>
+        <button id="cvDedupe" class="btn ghost" hidden>Remove repeats</button>
         <button id="cvClear" class="btn ghost danger">Clear</button>
       </div>
       <div class="row cv-opts">
@@ -377,6 +396,17 @@
           <label class="check adv">Parallel <select id="concurrency"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
           <label class="check" title="Gemini Batch API: half price, results usually within minutes (up to 24 h)"><input type="checkbox" class="useBatch" /> Half price (batch)</label>
         </div>
+      </div>
+      <div class="row tight art-tools">
+        <button id="artSelect" class="btn ghost">Select cards</button>
+        <button id="artClear" class="btn ghost">Clear…</button>
+      </div>
+      <div id="artSelBar" class="art-selbar" hidden>
+        <span id="artSelN">0 selected</span>
+        <button class="btn small ghost" id="artSelAll">All</button>
+        <button class="btn small" id="artSelDelArt">Delete art</button>
+        <button class="btn small" id="artSelRemove">Remove from list</button>
+        <button class="btn small ghost" id="artSelDone">Done</button>
       </div>
       <div class="batch-bar" hidden></div>
       <div id="artStatus" class="status"></div>
@@ -646,6 +676,7 @@
     <!-- SETTINGS -->
     <section id="tab-settings" class="tab">
       <h2>Settings</h2>
+      <button class="btn" data-go="console" style="margin-bottom:10px">Open the console (AI output and errors)</button>
       <label class="check adv-row"><input type="checkbox" id="advMode" /> <span>Advanced mode: show fine-tuning controls</span></label>
       <label class="lbl">Studio server URL (Docker)
         <input type="url" id="serverBase" placeholder="http://192.168.1.20:8080 — leave empty when the app is served by the container" />
@@ -733,6 +764,12 @@
     <button data-mode="collection"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Collection</button>
     <button data-mode="judge"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z"/></svg>Judge</button>
   </nav>
+
+  <dialog id="sheetDlg" class="sheet-dlg">
+    <div class="cvv-head"><strong id="sheetTitle">Card</strong><button class="xbtn" id="sheetX" aria-label="Close">✕</button></div>
+    <p id="sheetText" class="hint small"></p>
+    <div id="sheetBtns" class="sheet-btns"></div>
+  </dialog>
 
   <dialog id="projDlg">
     <div class="cvv-head"><strong>Projects</strong><button id="projX" class="xbtn" aria-label="Close">✕</button></div>

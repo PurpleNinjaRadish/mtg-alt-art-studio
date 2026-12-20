@@ -27,6 +27,22 @@ Works for Commander, Brawl, Historic Brawl, Oathbreaker, Standard, Pioneer, Mode
 
 Combos need the Android app or the Docker server (route `/api/spellbook/find-my-combos`); browsers on their own can’t reach Commander Spellbook.
 
+### Console and bug reports
+
+The **Console** (terminal icon next to the gear) shows what the app did recently: every AI request and what came back (text, image size, tokens, finish reason, errors), other network calls, retries and app errors. A red badge counts new errors. **Copy bug report** copies a report with the app build, settings summary and log; **Save as file** saves it. API keys, tokens and image data are removed before anything is logged.
+
+### Art generation reliability
+
+AI requests time out after 150 s instead of hanging. Busy or rate-limited replies (429, 500–504, "overloaded", time-outs) are retried up to 3 times with back-off (using Google's suggested delay when given); if a card still fails it goes back in line and new cards pause for 60 s. Only a bad key, billing or a daily-quota error stops the whole queue. The Art status shows how many are generating and waiting, and roughly how long is left.
+
+### Clearing art and cards
+
+In **Create → Art**: the ✕ on a card deletes its art or removes it from the list; **Select cards** works on several at once; **Clear…** deletes all art, clears the list, or both.
+
+### Convert: duplicates
+
+With **Skip duplicate cards** on (default), the same file picked twice and the same card repeated in a scan are skipped. After reading, **Remove repeats** removes cards matched to a name that's already in the list (for the same card scanned in different files).
+
 Settings (gear icon) holds the API keys and the *Advanced mode* switch. On Android, Back goes to the previous section, then Home, then leaves the app.
 
 

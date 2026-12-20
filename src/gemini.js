@@ -97,6 +97,9 @@ export async function generateArt({ prompt, refImage, refImages, model, apiKey, 
     }
     const msg = r.json?.error?.message || `HTTP ${r.status}`;
     lastErr = new Error(msg);
+    lastErr.status = r.status;
+    const ri = (r.json?.error?.details || []).find(d => /RetryInfo/.test(d['@type'] || ''));
+    if (ri?.retryDelay) lastErr.retryAfter = parseFloat(ri.retryDelay) || 0;
     // Only fall through to the next config shape when the API rejected a field (no charge for those).
     if (!configRejected(r.status, msg)) break;
   }

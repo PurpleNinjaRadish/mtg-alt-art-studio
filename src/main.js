@@ -20,8 +20,13 @@ import { listen, speak, stopSpeaking, canListen } from './voice.js';
 import * as store from './store.js';
 import { getText, getJson } from './net.js';
 import * as AN from './analysis.js';
+import * as LOG from './log.js';
 import { findCombos } from './combos.js';
 import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName } from './files.js';
+
+LOG.installErrorLogging();
+LOG.installFetchLogging();
+LOG.log('info', 'app', `Azorize started (${Capacitor.isNativePlatform() ? 'Android app' : 'web'})`);
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -208,9 +213,9 @@ function curKey() {
 function updateChrome(key) {
   const mode = SECTION_MODE[key] || null;
   const home = key === 'home';
-  document.body.dataset.mode = mode || (key === 'settings' ? 'settings' : 'home');
-  $('#modeHeader').hidden = home; $('#modeBar').hidden = home || key === 'settings';
-  $('#hdrMode').textContent = mode ? MODES[mode].label : key === 'settings' ? 'Settings' : '';
+  document.body.dataset.mode = mode || (key === 'settings' || key === 'console' ? 'settings' : 'home');
+  $('#modeHeader').hidden = home; $('#modeBar').hidden = home || key === 'settings' || key === 'console';
+  $('#hdrMode').textContent = mode ? MODES[mode].label : key === 'settings' ? 'Settings' : key === 'console' ? 'Console' : '';
   try { $('#hdrProject').textContent = projCur?.name || 'Untitled'; } catch { /* projects not set up yet */ }
   const secs = mode ? MODES[mode].sections : [];
   $('#modePills').hidden = secs.length < 2;
@@ -239,7 +244,7 @@ function showTab(t, { fromBack = false } = {}) {
   const sec = t.startsWith('ai-') ? 'ai' : t;
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + sec));
   updateChrome(t);
-  try { if (t === 'home') renderHome(); if (t === 'maker') mkLater(); if (t === 'analysis') renderAnalysis(); } catch (e) { if (t === 'analysis') console.error(e); }
+  try { if (t === 'home') renderHome(); if (t === 'maker') mkLater(); if (t === 'analysis') renderAnalysis(); if (t === 'console') { LOG.markSeen(); renderConsole(); } } catch (e) { if (t === 'analysis') console.error(e); }
   if (t === 'art') renderGrid();
   if (t === 'frame') initFramePreview();
   if (t === 'convert') { renderCvList(); refreshExportUI(); }
@@ -362,6 +367,49 @@ function scoreCv(e) {
   e.score = r.score; e.missing = r.missing.slice(0, 30);
 }
 
+// ---------- duplicate detection for Convert ----------
+async function fileHash(file) {
+  try { const b = await crypto.subtle.digest('SHA-256', await file.arrayBuffer()); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+  catch { return `${file.name}:${file.size}`; }
+}
+// Card fingerprints for duplicate checks: small blurred grayscale thumbnails of the whole card,
+// its name bar and its text box, compared with a few pixels of shift allowed (crops from
+// different scans never line up exactly). Two crops only count as the same card when all three match.
+function thumbGray(src, sx, sy, sw, sh, w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.filter = 'blur(0.6px)';
+  x.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data; const g = new Array(w * h);
+  let mean = 0;
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) { g[j] = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114; mean += g[j]; }
+  mean /= g.length; let sd = 0; for (const v of g) sd += (v - mean) ** 2; sd = Math.sqrt(sd / g.length) || 1;
+  return { w, h, px: g.map(v => Math.max(-127, Math.min(127, Math.round((v - mean) / sd * 40)))) };   // brightness/contrast-neutral
+}
+function dHash(src) {
+  const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
+  return {
+    v: 2,
+    full: thumbGray(src, 0, 0, W, H, 30, 42),
+    name: thumbGray(src, W * 0.04, H * 0.025, W * 0.92, H * 0.095, 72, 8),
+    text: thumbGray(src, W * 0.06, H * 0.6, W * 0.88, H * 0.3, 44, 16),
+  };
+}
+// mean absolute difference (0–1), best over small shifts
+function thumbDiff(a, b, shift = 2) {
+  if (!a || !b || a.w !== b.w || a.h !== b.h) return 1;
+  let best = Infinity;
+  for (let dy = -shift; dy <= shift; dy++) for (let dx = -shift; dx <= shift; dx++) {
+    let sum = 0, n = 0;
+    for (let y = Math.max(0, dy); y < Math.min(a.h, a.h + dy); y++) for (let x = Math.max(0, dx); x < Math.min(a.w, a.w + dx); x++) { sum += Math.abs(a.px[y * a.w + x] - b.px[(y - dy) * b.w + (x - dx)]); n++; }
+    if (n) best = Math.min(best, sum / n / 80);
+  }
+  return best;
+}
+const DUP = { full: 0.035, name: 0.12, text: 0.12 };   // only true copies: the same scan of the same card
+const sameCard = (a, b) => !!(a?.v === 2 && b?.v === 2) && thumbDiff(a.full, b.full) <= DUP.full && thumbDiff(a.name, b.name, 3) <= DUP.name && thumbDiff(a.text, b.text) <= DUP.text;
+const loadImg = src => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+
 $('#cvFiles').addEventListener('change', e => {
   cvFiles = [...e.target.files];
   $('#cvFileNames').textContent = cvFiles.map(f => f.name).join(', ');
@@ -376,16 +424,24 @@ $('#cvSplit').addEventListener('click', async () => {
   let added = 0; const warns = [];
   try {
     // reuse already-rendered pages so changing the grid/edge settings re-splits instantly
-    const sig = cvFiles.map(f => `${f.name}:${f.size}:${f.lastModified}`).join('|') + `@${dpi}`;
+    const skipDup = $('#cvSkipDup').checked;
+    let dupFiles = 0, dupCards = 0;
+    let files = cvFiles;
+    if (skipDup) {
+      const seenF = new Set(); files = [];
+      for (const f of cvFiles) { const h = await fileHash(f); if (seenF.has(h)) { dupFiles++; LOG.log('info', 'convert', `Skipped duplicate file: ${f.name}`); continue; } seenF.add(h); files.push(f); }
+    }
+    const sig = files.map(f => `${f.name}:${f.size}:${f.lastModified}`).join('|') + `@${dpi}`;
     if (cvPageCache.sig !== sig) {
       const pages = [];
-      for (const file of cvFiles) pages.push(...await loadPages(file, { dpi, onProgress: m => cvStatus(m) }));
+      for (const file of files) pages.push(...await loadPages(file, { dpi, onProgress: m => cvStatus(m) }));
       cvPageCache = { sig, pages };
     }
     const labels = new Set(cvPageCache.pages.map(pg => pg.label));
     const before = cv.length;
     cv = cv.filter(e => !labels.has(e.source));   // re-splitting replaces cards from the same pages
     const replaced = before - cv.length;
+    if (skipDup) for (const e of cv) if (e.hash?.v !== 2) { try { e.hash = dHash(await loadImg(e.img)); } catch { /* unreadable */ } }
     for (const page of cvPageCache.pages) {
       const grid = detectGrid(page.canvas, { rows, cols, dpi: page.dpi, bleed, edge });
       if (grid.warn) warns.push(`${page.label}: ${grid.warn}`);
@@ -398,15 +454,22 @@ $('#cvSplit').addEventListener('click', async () => {
       th.title = `${page.label} — ${grid.rows}×${grid.cols}`;
       pagesBox.appendChild(th);
       for (const cell of grid.cells) {
+        const crop = cropCell(page, cell, bleed);
+        const hash = dHash(crop);
+        if (skipDup) {
+          const twin = cv.find(x => sameCard(x.hash, hash));
+          if (twin) { dupCards++; LOG.log('info', 'convert', `Skipped duplicate card on ${page.label} (same as ${twin.card?.name || twin.name || 'a card from ' + twin.source})`); continue; }
+        }
         cvStatus(`Upscaling card ${added + 1} (${page.label})…`);
-        const up = await upscaleCard(cropCell(page, cell, bleed));
-        cv.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), img: up.toDataURL('image/jpeg', 0.93), source: page.label,
+        const up = await upscaleCard(crop);
+        cv.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), img: up.toDataURL('image/jpeg', 0.93), source: page.label, hash,
           name: '', card: null, score: null, mode: 'original', crop: 'standard', status: 'new' });
         added++;
       }
     }
     await cvSave(); renderCvList();
-    cvStatus(`Split ${added} card(s) from ${cvFiles.length} file(s)${replaced ? ` (replaced ${replaced} from an earlier split)` : ''}. Pink boxes show each crop — change Edge adjust and split again if a border is cut.${warns.length ? '\n' + warns.join('\n') : ''}`, warns.length > 0);
+    const dups = [dupFiles && `${dupFiles} duplicate file${dupFiles > 1 ? 's' : ''}`, dupCards && `${dupCards} duplicate card${dupCards > 1 ? 's' : ''}`].filter(Boolean);
+    cvStatus(`Split ${added} card(s) from ${files.length} file(s)${replaced ? ` (replaced ${replaced} from an earlier split)` : ''}.${dups.length ? ` Skipped ${dups.join(', ')}.` : ''} Pink boxes show each crop — change Edge adjust and split again if a border is cut.${warns.length ? '\n' + warns.join('\n') : ''}`, warns.length > 0);
     if ($('#cvAutoRead').checked && added) await cvReadAll();
   } catch (err) { cvStatus('Could not split: ' + err.message, true); }
   finally { cvBusy = false; $('#cvSplit').disabled = !cvFiles.length; }
@@ -435,12 +498,27 @@ function cvTile(e) {
     <button class="x" data-act="remove" aria-label="Remove card">×</button>
   </div>`;
 }
+function cvRepeats() {
+  const seen = new Set(), rep = [];
+  for (const e of cv) { if (!e.card) continue; const k = e.card.name.toLowerCase(); if (seen.has(k)) rep.push(e); else seen.add(k); }
+  return rep;
+}
 function renderCvList() {
   $('#cvList').innerHTML = cv.length ? cv.map(cvTile).join('') : '<p class="hint">No converted cards yet.</p>';
+  const n = cvRepeats().length;
+  $('#cvDedupe').hidden = !n; $('#cvDedupe').textContent = `Remove repeats (${n})`;
 }
+$('#cvDedupe').addEventListener('click', async () => {
+  const rep = cvRepeats(); if (!rep.length) return;
+  if (!confirm(`Remove ${rep.length} card${rep.length > 1 ? 's' : ''} matched to a name that's already in the list? The first copy of each stays.\n\n${[...new Set(rep.map(e => e.card.name))].join('\n')}`)) return;
+  const drop = new Set(rep.map(e => e.id)); cv = cv.filter(e => !drop.has(e.id));
+  LOG.log('info', 'convert', `Removed ${rep.length} repeated card(s)`);
+  await cvSave(); renderCvList();
+});
 function updateCvTile(e) {
   const el = document.querySelector(`.cv-item[data-id="${e.id}"]`);
   if (el) el.outerHTML = cvTile(e);
+  const n = cvRepeats().length; $('#cvDedupe').hidden = !n; $('#cvDedupe').textContent = `Remove repeats (${n})`;
 }
 async function cvReadOne(e) {
   e.status = 'reading'; e.err = null; updateCvTile(e);
@@ -1527,7 +1605,11 @@ async function renderGrid() {
     <img alt="${esc(d.card.name)}" />
     <div class="state"><div class="spin"></div></div>
     <div class="acts"><span class="qty">${d.entry.qty}×</span><button class="btn ghost" data-act="reroll" data-i="${i}">Reroll</button></div>
+    <button class="tile-x" data-x="${i}" aria-label="Delete or remove ${esc(d.card.name)}">✕</button>
+    <span class="tile-check" aria-hidden="true">✓</span>
   </div>`).join('');
+  grid.classList.toggle('selecting', artSel !== null);
+  if (artSel) for (const i of artSel) grid.querySelector(`.tile[data-i="${i}"]`)?.classList.add('sel');
   updateArtStatus();
   for (let i = 0; i < deck.length; i++) {
     if (token !== gridToken) return;
@@ -1550,6 +1632,9 @@ async function refreshTile(i) {
   tile.querySelector('[data-act=reroll]').textContent = missing ? 'Generate' : 'Reroll';
 }
 $('#grid').addEventListener('click', e => {
+  const x = e.target.closest('[data-x]');
+  if (x) { e.stopPropagation(); artItemSheet(+x.dataset.x); return; }
+  if (artSel) { const t = e.target.closest('.tile'); if (t) { const i = +t.dataset.i; artSel.has(i) ? artSel.delete(i) : artSel.add(i); t.classList.toggle('sel', artSel.has(i)); artSelUpdate(); } return; }
   const btn = e.target.closest('[data-act]');
   if (btn) { e.stopPropagation(); const i = +btn.dataset.i; const d = deck[i]; d.card.faces.forEach((_, fi) => queue([{ i, fi }])); return; }
   const tile = e.target.closest('.tile');
@@ -1561,7 +1646,13 @@ async function updateArtStatus(extra = '') {
   for (const d of deck) for (let fi = 0; fi < d.card.faces.length; fi++) {
     total++; if (usesImage(d, fi)) { done++; continue; } const r = await store.get(artKey(d.card, fi)); if (r?.versions?.length) done++;
   }
-  $('#artStatus').textContent = deck.length ? `${done} of ${total} faces have art.${busy.size ? ` Generating ${busy.size}…` : ''}${extra ? '\n' + extra : ''}` : '';
+  let eta = '';
+  if ((busy.size || pending.length) && genTimes.length) {
+    const avg = genTimes.reduce((x, y) => x + y, 0) / genTimes.length;
+    const left = Math.ceil((pending.length + busy.size) / Math.max(1, settings.concurrency)) * avg / 1000;
+    eta = ` About ${left >= 90 ? Math.round(left / 60) + ' min' : Math.round(left) + ' s'} left (≈${Math.round(avg / 1000)} s per image, ${settings.concurrency} at a time).`;
+  }
+  $('#artStatus').textContent = deck.length ? `${done} of ${total} faces have art.${busy.size ? ` Generating ${busy.size}` : ''}${pending.length ? `, ${pending.length} waiting` : ''}${busy.size ? '…' : ''}${eta}${extra ? '\n' + extra : ''}` : '';
   return { total, done };
 }
 
@@ -1573,9 +1664,24 @@ async function generateOne(i, fi, edit = null) {
   const c = await refreshConn();
   if (!c.ok) throw new Error(`No ${PROVIDER_NAME[settings.provider]} access — ${settings.provider === 'openrouter' ? 'sign in on the Style tab' : 'add a key or server in ⚙ Settings'}.`);
   busy.add(key); errors.delete(key); refreshTile(i); updateArtStatus();
+  const t0 = Date.now();
   try {
     const prompt = edit ? editPrompt(edit) : buildPrompt(d.card.faces[fi], d.card, settings.stylePrompt, extras[key], !!styleRef);
-    const raw = await generateImage({ prompt, refImage: edit ? cur : styleRef }, aiCtx(c));
+    let raw;
+    for (let attempt = 1; ; attempt++) {
+      try { raw = await generateImage({ prompt, refImage: edit ? cur : styleRef }, aiCtx(c)); break; }
+      catch (e) {
+        const kind = errKind(e);
+        if (kind !== 'retry' || attempt >= 3) throw e;
+        const wait = Math.min(90, Math.max(e.retryAfter || 0, [0, 8, 25][attempt]));
+        LOG.log('warn', 'AI', `${d.card.name}: ${e.message.slice(0, 120)} — trying again in ${wait} s (attempt ${attempt + 1} of 3)`);
+        errors.set(key, `Retrying in ${wait} s…`); refreshTile(i);
+        await new Promise(r => setTimeout(r, wait * 1000));
+        if (stopFlag) throw e;
+      }
+    }
+    genTimes.push(Date.now() - t0); if (genTimes.length > 12) genTimes.shift();
+    LOG.log('ai', 'AI', `Art done: ${d.card.name}${d.card.faces.length > 1 ? ` (face ${fi + 1})` : ''} in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     const img = await downscale(await toDataUrl(raw), 1400, 'image/jpeg', 0.92);
     const rec = (await store.get(key)) || { versions: [], cur: 0 };
     rec.versions.push(img);
@@ -1584,25 +1690,48 @@ async function generateOne(i, fi, edit = null) {
     await store.set(key, rec);
   } catch (e) {
     errors.set(key, e.message);
+    LOG.log('error', 'AI', `Art failed: ${d.card.name} — ${e.message}`);
     throw e;
   } finally {
     busy.delete(key); refreshTile(i); updateArtStatus();
   }
 }
+// retry: try again later (busy, rate limit, timeout). fatal: stop the whole queue (bad key, billing). card: only this card failed.
+function errKind(e) {
+  const m = e?.message || '';
+  if (e?.timeout || [429, 500, 502, 503, 504].includes(e?.status) || /overloaded|try again|RESOURCE_EXHAUSTED|exhausted|rate.?limit|too many requests|UNAVAILABLE|INTERNAL|deadline|timed out|Failed to fetch|NetworkError|network error|Load failed/i.test(m)) {
+    if (/billing|per day|daily|PerDay|free tier|limit: 0\b/i.test(m)) return 'fatal';
+    return 'retry';
+  }
+  if (/API key|PERMISSION|\b401\b|\b403\b|billing|credits|No (Nano Banana|OpenRouter|OpenAI) access|Unauthorized|Incorrect|invalid.*key/i.test(m)) return 'fatal';
+  return 'card';
+}
 
-let running = 0; const pending = [];
+let running = 0, pauseUntil = 0; const pending = []; const genTimes = [];
 function queue(jobs) {
   pending.push(...jobs);
   pump();
 }
 function pump() {
   $('#genStop').hidden = !(pending.length || running);
+  if (Date.now() < pauseUntil) return;
   while (!stopFlag && running < settings.concurrency && pending.length) {
-    const { i, fi, resolve, edit } = pending.shift();
+    const { i, fi, resolve, edit, requeued } = pending.shift();
     running++;
+    const job = { i, fi, resolve, edit, requeued };
     generateOne(i, fi, edit).catch(e => {
-      if (/API key|PERMISSION|401|403|billing|quota|credits|No (Nano Banana|OpenRouter|OpenAI) access|Unauthorized|Incorrect/i.test(e.message)) { stopFlag = true; pending.length = 0; updateArtStatus('Stopped: ' + e.message); }
-    }).finally(() => { running--; resolve?.(); if (viewer.i === i) refreshViewer(); pump(); });
+      const kind = errKind(e);
+      if (kind === 'fatal') { stopFlag = true; pending.length = 0; updateArtStatus('Stopped: ' + e.message); LOG.log('error', 'AI', 'Queue stopped: ' + e.message); }
+      else if (kind === 'retry' && (job.requeued || 0) < 2 && !stopFlag) {
+        // still busy after 3 tries: put it back at the end and slow the queue down for a minute
+        job.requeued = (job.requeued || 0) + 1; pending.push(job); job.resolve = resolve; pauseUntil = Date.now() + 60000;
+        errors.set(artKey(deck[i].card, fi), 'Waiting to try again…');
+        updateArtStatus('Google is busy or rate-limiting. Pausing new cards for 60 s, then continuing.');
+        LOG.log('warn', 'AI', `Rate-limited or busy; ${deck[i]?.card.name} goes back in line. Pausing 60 s.`);
+        setTimeout(pump, 60500);
+        return 'requeued';
+      }
+    }).then(r => { running--; if (r !== 'requeued') resolve?.(); if (viewer.i === i) refreshViewer(); pump(); });
   }
   if (stopFlag && !running) { stopFlag = false; pending.length = 0; $('#genStop').hidden = true; }
 }
@@ -2998,6 +3127,145 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
   if (settings.provider === 'openrouter') loadOrModels();
   showBack();
 })();
+
+// ---------- deleting art and removing cards (Art section) ----------
+let artSel = null;   // Set of deck indexes while selecting
+function sheet(title, text, buttons) {
+  return new Promise(res => {
+    const dlg = $('#sheetDlg');
+    $('#sheetTitle').textContent = title; $('#sheetText').textContent = text || '';
+    $('#sheetBtns').innerHTML = buttons.map((b, i) => `<button class="btn ${b.cls || ''}" data-sb="${i}">${esc(b.label)}</button>`).join('');
+    let picked = null;
+    $('#sheetBtns').querySelectorAll('[data-sb]').forEach(el => el.addEventListener('click', () => { picked = buttons[+el.dataset.sb].value; closeModal(dlg); }));
+    dlg.addEventListener('close', () => res(picked), { once: true });
+    openModal(dlg);
+  });
+}
+$('#sheetX').addEventListener('click', () => closeModal($('#sheetDlg')));
+async function deleteArtFor(indexes) {
+  let n = 0;
+  for (const i of indexes) {
+    const d = deck[i]; if (!d) continue;
+    for (let fi = 0; fi < d.card.faces.length; fi++) {
+      const key = artKey(d.card, fi);
+      if (busy.has(key)) continue;
+      if (await store.get(key)) { await store.del(key); n++; }
+      errors.delete(key);
+    }
+  }
+  thumbs.clear();
+  LOG.log('info', 'app', `Deleted art for ${indexes.length} card${indexes.length === 1 ? '' : 's'}`);
+  return n;
+}
+function removeFromList(indexes) {
+  const names = new Set(indexes.map(i => deck[i]?.card.name.toLowerCase()).filter(Boolean));
+  const fronts = new Set(indexes.map(i => deck[i]?.card.faces[0]?.name?.toLowerCase()).filter(Boolean));
+  const t = $('#deckText');
+  t.value = t.value.split('\n').filter(line => {
+    const m = line.match(/^\s*(?:\d+\s*x?\s+)?(.+?)(?:\s+[([].*)?(?:\s+\*\w+\*)?\s*$/i);
+    if (!m) return true;
+    const n = m[1].trim().toLowerCase();
+    return !(names.has(n) || fronts.has(n));
+  }).join('\n');
+  LS.set('deckText', t.value);
+  const drop = new Set(indexes);
+  deck = deck.filter((_, i) => !drop.has(i));
+  LS.set('deck-v1', deck);
+  LOG.log('info', 'app', `Removed ${indexes.length} card${indexes.length === 1 ? '' : 's'} from the list`);
+}
+async function artItemSheet(i) {
+  const d = deck[i]; if (!d) return;
+  const v = await sheet(d.card.name, 'Deleting art removes every generated version of this card’s art. Removing it from the list takes the card out of your deck list too.', [
+    { label: 'Delete this card’s art', value: 'art' },
+    { label: 'Remove card from the list', value: 'remove', cls: 'danger' },
+    { label: 'Cancel', value: null, cls: 'ghost' },
+  ]);
+  if (v === 'art') { await deleteArtFor([i]); refreshTile(i); updateArtStatus(); }
+  if (v === 'remove') { removeFromList([i]); renderGrid(); renderHome?.(); }
+}
+function artSelUpdate() {
+  $('#artSelN').textContent = `${artSel.size} selected`;
+  $('#artSelDelArt').disabled = $('#artSelRemove').disabled = !artSel.size;
+}
+function artSelect(on) {
+  artSel = on ? new Set() : null;
+  $('#artSelBar').hidden = !on; $('#artSelect').hidden = on;
+  $('#grid').classList.toggle('selecting', on);
+  $('#grid').querySelectorAll('.tile.sel').forEach(t => t.classList.remove('sel'));
+  if (on) artSelUpdate();
+}
+$('#artSelect').addEventListener('click', () => artSelect(true));
+$('#artSelDone').addEventListener('click', () => artSelect(false));
+$('#artSelAll').addEventListener('click', () => { artSel = new Set(deck.map((_, i) => i)); $('#grid').querySelectorAll('.tile').forEach(t => t.classList.add('sel')); artSelUpdate(); });
+$('#artSelDelArt').addEventListener('click', async () => {
+  const list = [...artSel]; if (!confirm(`Delete the art for ${list.length} card${list.length === 1 ? '' : 's'}? This can’t be undone.`)) return;
+  await deleteArtFor(list); artSelect(false); renderGrid();
+});
+$('#artSelRemove').addEventListener('click', () => {
+  const list = [...artSel]; if (!confirm(`Remove ${list.length} card${list.length === 1 ? '' : 's'} from the deck list?`)) return;
+  removeFromList(list); artSelect(false); renderGrid();
+});
+$('#artClear').addEventListener('click', async () => {
+  if (!deck.length) return;
+  const v = await sheet('Clear', 'Choose what to clear. Neither can be undone, so save the project first if you might want it back.', [
+    { label: `Delete all art in this deck (${deck.length} cards)`, value: 'art' },
+    { label: 'Clear the whole list (remove every card)', value: 'list', cls: 'danger' },
+    { label: 'Both: delete all art and clear the list', value: 'both', cls: 'danger' },
+    { label: 'Cancel', value: null, cls: 'ghost' },
+  ]);
+  if (!v) return;
+  if (!confirm(v === 'art' ? 'Delete all generated art for this deck?' : v === 'list' ? 'Remove every card from the deck list?' : 'Delete all art AND remove every card?')) return;
+  stopFlag = true; pending.length = 0;
+  if (v === 'art' || v === 'both') await deleteArtFor(deck.map((_, i) => i));
+  if (v === 'list' || v === 'both') { $('#deckText').value = ''; LS.set('deckText', ''); deck = []; LS.set('deck-v1', deck); LOG.log('info', 'app', 'Cleared the deck list'); }
+  stopFlag = false; renderGrid(); updateArtStatus();
+});
+
+// ---------- console ----------
+let conFilter = 'all', conTimer = 0;
+const conLevelOk = e => conFilter === 'all' || (conFilter === 'ai' ? e.level === 'ai' || e.source === 'AI' : conFilter === 'error' ? e.level === 'error' || e.level === 'warn' : e.level === 'net' || e.source === 'network');
+function renderConsole() {
+  const list = LOG.getEntries().filter(conLevelOk).slice(-300).reverse();
+  $('#conList').innerHTML = list.length ? list.map(e => `<details class="con-e ${e.level}"><summary><span class="con-t">${new Date(e.t).toLocaleTimeString()}</span><span class="con-l">${e.level === 'ai' ? 'AI' : e.level === 'net' ? 'NET' : e.level.toUpperCase()}</span><span class="con-m">${esc(e.msg)}</span></summary>${e.detail ? `<pre>${esc(e.detail)}</pre>` : '<p class="hint small">No more detail.</p>'}</details>`).join('')
+    : '<p class="hint small">Nothing logged yet.</p>';
+}
+function conBadge() {
+  const n = LOG.errorCount();
+  document.querySelectorAll('.con-badge').forEach(b => { b.hidden = !n; b.textContent = n > 9 ? '9+' : String(n); });
+}
+LOG.onLog(() => {
+  conBadge();
+  if (curKey() === 'console' && $('#conFollow').checked) { clearTimeout(conTimer); conTimer = setTimeout(renderConsole, 250); }
+});
+document.querySelectorAll('[data-cf]').forEach(b => b.addEventListener('click', () => {
+  conFilter = b.dataset.cf; document.querySelectorAll('[data-cf]').forEach(x => x.classList.toggle('on', x === b)); renderConsole();
+}));
+$('#goConsole').addEventListener('click', () => showTab('console'));
+function bugContext() {
+  return {
+    App: `Azorize ${__BUILD__} (${Capacitor.isNativePlatform() ? 'Android app' : 'web'})`,
+    Screen: curKey(),
+    'Art AI': `${PROVIDER_NAME[settings.provider] || settings.provider} · model ${settings.provider === 'openai' ? settings.oaModel : settings.provider === 'openrouter' ? settings.orModel : settings.model} · ${settings.concurrency} at a time · half price batch ${settings.useBatch ? 'on' : 'off'}`,
+    Connection: `${settings.apiKey ? 'own Gemini key set' : 'no Gemini key'}; server ${studio.base || (studio.info ? 'same site' : 'none')}${studio.info ? ' (connected)' : ''}`,
+    Deck: `${deck.length} unique cards, project ${projCur?.name || 'unsaved'}`,
+    Queue: `${busy.size} generating, ${pending.length} waiting`,
+  };
+}
+$('#conCopy').addEventListener('click', async () => {
+  const text = LOG.report(bugContext());
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { /* fall back below */ }
+  if (!ok) { const ta = document.createElement('textarea'); ta.value = text; document.body.append(ta); ta.select(); try { ok = document.execCommand('copy'); } catch { /* ignore */ } ta.remove(); }
+  $('#conCopy').textContent = ok ? 'Copied ✓ — paste it to Claude' : 'Copy failed — use Save as file';
+  setTimeout(() => { $('#conCopy').textContent = 'Copy bug report'; }, 3500);
+});
+$('#conSave').addEventListener('click', async () => {
+  const text = LOG.report(bugContext());
+  try { await saveBlob(new Blob([text], { type: 'text/plain' }), `azorize-bug-report-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`); }
+  catch (e) { alert('Could not save: ' + e.message); }
+});
+$('#conClear').addEventListener('click', () => { if (confirm('Clear the console log?')) { LOG.clearLog(); renderConsole(); } });
+conBadge();
 
 // ---------- deck analysis ----------
 const AN_SYSTEM = `You are an expert Magic: The Gathering deck reviewer for every format (Commander and 60-card formats). You get a decklist and a statistical summary from the app.

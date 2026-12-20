@@ -1,13 +1,19 @@
 // Network helper. In the Android app, requests go through Capacitor's native HTTP so sites
 // that don't allow browser (CORS) requests still work; in a browser it's plain fetch.
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { logCall } from './log.js';
 
 const native = () => Capacitor.isNativePlatform();
 
 async function req(method, url, { body, type = 'json', headers = {} } = {}) {
   if (native()) {
-    const r = await CapacitorHttp.request({ method, url, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
-      data: body, responseType: type === 'blob' ? 'blob' : type === 'text' ? 'text' : 'json' });
+    const t0 = performance.now();
+    let r;
+    try {
+      r = await CapacitorHttp.request({ method, url, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
+        data: body, responseType: type === 'blob' ? 'blob' : type === 'text' ? 'text' : 'json', connectTimeout: 30000, readTimeout: 150000 });
+    } catch (e) { logCall({ method, url, ms: performance.now() - t0, error: e.message }); throw e; }
+    logCall({ method, url, status: r.status, ms: performance.now() - t0, json: type === 'json' && r.status >= 400 ? r.data : undefined, text: r.status >= 400 && typeof r.data === 'string' ? r.data.slice(0, 300) : undefined });
     if (r.status >= 400) throw new Error(`${r.status} from ${new URL(url).host}`);
     if (type === 'json') return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
     if (type === 'blob') { // native returns base64
