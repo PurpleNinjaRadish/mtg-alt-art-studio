@@ -18,7 +18,9 @@ import { parseCollection, looksLikeCollection, normName, scryfallCheapest, cardK
 import { chat, CHAT_MODELS, DECK_SYSTEM, JUDGE_SYSTEM, extractDeck } from './chat.js';
 import { listen, speak, stopSpeaking, canListen } from './voice.js';
 import * as store from './store.js';
-import { getText } from './net.js';
+import { getText, getJson } from './net.js';
+import * as AN from './analysis.js';
+import { findCombos } from './combos.js';
 import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName } from './files.js';
 
 const $ = s => document.querySelector(s);
@@ -188,7 +190,7 @@ async function thumbFor(item, fi) {
 // ---------- modes and sections ----------
 // Home picks a mode; inside a mode the pills switch sections and the bottom bar switches modes.
 const MODES = {
-  build: { label: 'Build', sections: [['ai-deck', 'AI builder'], ['deck', 'Deck list']] },
+  build: { label: 'Build', sections: [['ai-deck', 'AI builder'], ['deck', 'Deck list'], ['analysis', 'Analysis']] },
   create: { label: 'Create', sections: [['art', 'Art'], ['style', 'Style'], ['frame', 'Frame'], ['maker', 'Single card'], ['convert', 'Convert']] },
   print: { label: 'Print', sections: [['print', 'Print']] },
   collection: { label: 'Collection', sections: [['collection', 'Collection']] },
@@ -237,7 +239,7 @@ function showTab(t, { fromBack = false } = {}) {
   const sec = t.startsWith('ai-') ? 'ai' : t;
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + sec));
   updateChrome(t);
-  try { if (t === 'home') renderHome(); if (t === 'maker') mkLater(); } catch { /* still starting up */ }
+  try { if (t === 'home') renderHome(); if (t === 'maker') mkLater(); if (t === 'analysis') renderAnalysis(); } catch (e) { if (t === 'analysis') console.error(e); }
   if (t === 'art') renderGrid();
   if (t === 'frame') initFramePreview();
   if (t === 'convert') { renderCvList(); refreshExportUI(); }
@@ -2996,6 +2998,280 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
   if (settings.provider === 'openrouter') loadOrModels();
   showBack();
 })();
+
+// ---------- deck analysis ----------
+const AN_SYSTEM = `You are an expert Magic: The Gathering deck reviewer for every format (Commander and 60-card formats). You get a decklist and a statistical summary from the app.
+Write a short, friendly review in Markdown for a phone screen:
+1. **Verdict** (1–2 sentences): what the deck wants to do, how strong and how fun it is, and whether it has a real way to win.
+2. **Strengths** (2–4 bullets).
+3. **Weak spots** (2–5 bullets), using the numbers you were given.
+4. **Win plan**: if it has no clear win condition, say so plainly and name the kind of finisher it needs.
+5. **Swaps**: up to 10 ranked swaps, each "cut X → add Y" with a few words of why.
+Use exact English card names as Scryfall spells them. Only suggest cards legal in the format and inside the deck's colors (commander color identity for Commander). Respect the budget per added card if one is given. When owned cards are listed, prefer them and mark them "(owned)".
+End with ONE fenced block that starts with \`\`\`swaps and lists the swaps one per line as "- Card to cut" and "+ Card to add", same order, nothing else in the block. Keep the deck size the same.`;
+let anFmt = LS.get('an-format', '');
+let anOverrides = LS.get('an-roles', {});
+let anCombos = null, anComboSig = '';
+let anHand = null;
+const anSig = () => AN.partsOf(deck).all.map(d => `${d.entry.qty} ${d.card.name}${d.entry.section === 'commander' ? '*' : ''}`).sort().join('|');
+function anFormat() { return AN.FORMATS[anFmt] ? anFmt : AN.guessFormat(deck); }
+$('#anFormat').innerHTML = Object.entries(AN.FORMATS).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join('');
+$('#anFormat').addEventListener('change', e => { anFmt = e.target.value; LS.set('an-format', anFmt); renderAnalysis(); });
+$('#anRefresh').addEventListener('click', async () => { $('#anRefresh').disabled = true; try { await checkDeck(); } finally { $('#anRefresh').disabled = false; renderAnalysis(); } });
+const pct = p => (p >= 0.995 && p < 1 ? '99%' : `${Math.round(p * 100)}%`);
+const anMoney = v => `$${v.toFixed(2)}`;
+
+function renderAnalysis() {
+  const has = AN.partsOf(deck).all.length > 0;
+  $('#anEmpty').hidden = has; $('#anBody').hidden = !has;
+  if (!has) return;
+  const fk = anFormat(); $('#anFormat').value = fk;
+  const stale = AN.partsOf(deck).all.some(d => d.card.cmc === undefined);
+  if (stale) { $('#anEmpty').hidden = false; $('#anEmpty').innerHTML = 'This deck was checked before analysis existed. Tap <strong>Refresh card data</strong> once to load mana values, prices and legality.'; }
+  else $('#anEmpty').textContent = '';
+  if (!anCombos) { const c = LS.get('an-combos', null); if (c?.data) { anCombos = c.data; anComboSig = c.sig; } }
+  const comboStale = !!anCombos && anComboSig !== anSig();
+  const a = AN.analyze(deck, fk, anOverrides);
+  const h = AN.health(a);
+  const br = a.fmt.commander ? AN.bracket(a, anCombos) : null;
+  const wc = AN.winCons(a, anCombos);
+  const legal = AN.legality(a);
+  window.__an = { a, h, br, wc, legal };
+  // summary cards
+  const price = a.rows.reduce((t, r) => t + (parseFloat(r.c.prices?.usd) || 0) * r.qty, 0);
+  const weak = h.filter(x => x.status !== 'ok').length;
+  const card = (cls, label, big, small, go) => `<button class="an-card ${cls}" ${go ? `data-jump="${go}"` : ''}><span class="l">${label}</span><span class="b">${big}</span><span class="s">${small}</span></button>`;
+  $('#anSummary').innerHTML = [
+    card(legal.length ? 'bad' : 'ok', a.fmt.label, legal.length ? `${legal.length} issue${legal.length > 1 ? 's' : ''}` : 'Legal', legal.length ? esc(legal[0]) : `${a.total} cards`, ''),
+    card(weak ? (h.some(x => x.status === 'bad') ? 'bad' : 'warn') : 'ok', 'Health', weak ? `${weak} weak spot${weak > 1 ? 's' : ''}` : 'Solid', `${a.lands} lands · avg ${a.avgMv.toFixed(2)} MV`, 'anHealth'),
+    card(wc.verdict.level === 'clear' ? 'ok' : wc.verdict.level === 'some' ? 'warn' : 'bad', 'Win plan', wc.verdict.level === 'clear' ? 'Clear' : wc.verdict.level === 'some' ? 'Thin' : 'Fun / value', `${wc.found.length + wc.winCombos.length} finisher${wc.found.length + wc.winCombos.length === 1 ? '' : 's'} found`, 'anWin'),
+    br ? card('gold', 'Bracket', `${br.bracket} · ${br.name}`, anCombos ? (comboStale ? 'deck changed: check combos again' : 'with combos checked') : 'tap Find combos to confirm', 'anBracket') : '',
+    card('', 'Price', price ? anMoney(price) : '—', 'Scryfall prices', 'anCost'),
+  ].join('');
+  $('#anSummary').querySelectorAll('[data-jump]').forEach(b => b.addEventListener('click', () => $('#' + b.dataset.jump).scrollIntoView({ behavior: 'smooth', block: 'start' })));
+  if (legal.length > 1) $('#anSummary').insertAdjacentHTML('afterend', '');
+  // curve
+  const mx = Math.max(1, ...a.curve);
+  $('#anCurve').innerHTML = a.curve.map((v, i) => `<div class="cv"><span class="cv-n">${v || ''}</span><span class="cv-bar" style="height:${Math.round(v / mx * 100)}%"></span><span class="cv-x">${i === 7 ? '7+' : i}</span></div>`).join('');
+  $('#anCurveNote').textContent = `${a.spells} spells, average mana value ${a.avgMv.toFixed(2)}. ${a.lands} lands${a.fmt.commander ? ' (commander not counted)' : ''}.`;
+  // colors
+  const pipT = Object.values(a.pips).reduce((x, y) => x + y, 0) || 1, srcT = Math.max(1, a.lands + a.roles.ramp);
+  const deckColors = new Set(a.rows.flatMap(r => r.c.color_identity || []));
+  $('#anColors').innerHTML = Object.keys(a.pips).filter(k => a.pips[k] || deckColors.has(k)).map(k => `<div class="cb"><span class="cb-l"><span class="pip pip-${k}"></span>${AN.COLOR_NAME[k]}</span>
+    <span class="cb-row"><span class="cb-t">Symbols</span><span class="cb-bar"><i class="c-${k}" style="width:${Math.round(a.pips[k] / pipT * 100)}%"></i></span><span class="cb-v">${a.pips[k]}</span></span>
+    <span class="cb-row"><span class="cb-t">Sources</span><span class="cb-bar"><i class="c-${k} src" style="width:${Math.min(100, Math.round(a.sources[k] / srcT * 100))}%"></i></span><span class="cb-v">${a.sources[k]}</span></span></div>`).join('') || '<p class="hint small">Colorless deck.</p>';
+  // types
+  $('#anTypes').innerHTML = Object.entries(a.types).sort((x, y) => y[1] - x[1]).map(([t, v]) => `<span class="chip">${t} <b>${v}</b></span>`).join('');
+  // health
+  $('#anHealth').innerHTML = h.map(x => {
+    const tgt = x.key === 'curve' ? `≤ ${x.hi}` : x.hi >= 90 ? `${x.lo}+` : `${x.lo}–${x.hi}`;
+    const msg = x.status === 'ok' ? 'Good' : x.need ? `Needs about ${x.need} more` : x.extra ? `${x.extra} more than usual` : 'Too many';
+    const role = x.key in AN.ROLE_LABEL || x.key === 'lands';
+    const cards = x.key in AN.ROLE_LABEL ? a.roleCards[x.key] : null;
+    return `<details class="hl ${x.status}"><summary><span class="dot"></span><span class="hl-l">${esc(x.label)}</span><span class="hl-v">${x.have} <small>/ ${tgt}</small></span></summary>
+      <p class="hint small">${esc(msg)} — ${esc(x.why)}.</p>
+      ${cards ? `<div class="hl-cards">${cards.map(n => `<span class="chip">${esc(n)}<button data-unrole="${x.key}" data-card="${esc(n)}" aria-label="Not ${esc(x.label)}">×</button></span>`).join('') || '<span class="hint small">None.</span>'}</div>
+        <div class="row tight"><select data-addrole="${x.key}" aria-label="Count another card as ${esc(x.label)}"><option value="">+ Count another card as ${esc(x.label.toLowerCase())}…</option>${a.lib.filter(r => !r.roles.includes(x.key) && !r.land).map(r => `<option>${esc(r.name)}</option>`).join('')}</select></div>` : ''}
+      ${role && x.status !== 'ok' && x.need ? `<button class="btn small" data-suggest="${x.key}">Suggest cards</button>` : ''}
+    </details>`;
+  }).join('');
+  $('#anHealth').querySelectorAll('[data-unrole]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); setRole(b.dataset.card, b.dataset.unrole, false); }));
+  $('#anHealth').querySelectorAll('[data-addrole]').forEach(sel => sel.addEventListener('change', () => sel.value && setRole(sel.value, sel.dataset.addrole, true)));
+  $('#anHealth').querySelectorAll('[data-suggest]').forEach(b => b.addEventListener('click', () => suggestFor(b.dataset.suggest, a)));
+  // odds
+  renderOdds(a);
+  // combos, win, bracket, cost
+  renderCombos(a);
+  $('#anWin').innerHTML = `<p class="an-verdict ${wc.verdict.level}">${esc(wc.verdict.text)}</p>` +
+    (wc.found.length || wc.winCombos.length ? `<ul class="an-list">${wc.winCombos.map(v => `<li><strong>Combo:</strong> ${esc(v.cards.join(' + '))} <span class="hint small">→ ${esc(v.produces.slice(0, 2).join(', '))}</span></li>`).join('')}${wc.found.map(f => `<li><strong>${esc(f.name)}</strong> <span class="hint small">— ${esc(f.why)}</span></li>`).join('')}</ul>` : '') +
+    (!anCombos ? '<p class="hint small">Tap <strong>Find combos</strong> above to include combo wins.</p>' : '');
+  $('#anBracketH').hidden = $('#anBracket').hidden = !br;
+  if (br) $('#anBracket').innerHTML = `<p class="an-bracket"><span class="bnum">${br.bracket}</span><span><strong>${esc(br.name)}</strong><br><span class="hint small">Lowest bracket this deck fits by the card rules</span></span></p>
+    <ul class="an-list">${br.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>${br.note ? `<p class="hint small">${esc(br.note)}</p>` : ''}
+    <p class="hint small">Rules from the Commander Format Panel update of ${AN.BRACKETS_UPDATED}. Brackets are also about intent and speed, so talk it over with your table.${anCombos ? '' : ' Two-card combos are only counted after you tap Find combos.'}</p>`;
+  const priced = a.rows.filter(r => parseFloat(r.c.prices?.usd)).sort((x, y) => parseFloat(y.c.prices.usd) * y.qty - parseFloat(x.c.prices.usd) * x.qty);
+  const hasColl = coll.sources.length > 0;
+  const need = hasColl ? a.rows.reduce((t, r) => t + needOf(r.d), 0) : 0;
+  const needCost = hasColl ? a.rows.reduce((t, r) => t + needOf(r.d) * (parseFloat(r.c.prices?.usd) || 0), 0) : 0;
+  $('#anCost').innerHTML = `<p><strong>${anMoney(price)}</strong> for the whole deck <span class="hint small">(Scryfall market prices for the printings in your list)</span></p>` +
+    (hasColl ? `<p>You own <strong>${a.total - need}</strong> of ${a.total}. Still need <strong>${need}</strong> cards, about <strong>${anMoney(needCost)}</strong>.</p>` : '<p class="hint small">Add your collection in <strong>Collection</strong> mode to see what you own and what you still need.</p>') +
+    (priced.length ? `<details><summary>Most expensive cards</summary><ul class="an-list">${priced.slice(0, 10).map(r => `<li>${esc(r.name)} <span class="hint small">${anMoney(parseFloat(r.c.prices.usd))}${r.qty > 1 ? ` × ${r.qty}` : ''}${hasColl ? (needOf(r.d) ? ' · need' : ' · owned') : ''}</span></li>`).join('')}</ul></details>` : '') +
+    '<button class="btn small" data-go="collection">Exact prices in Collection</button>';
+  $('#anCost').querySelector('[data-go]').addEventListener('click', () => showTab('collection'));
+}
+function setRole(name, role, on) {
+  const card = AN.partsOf(deck).all.find(d => d.card.name === name)?.card; if (!card) return;
+  const cur = anOverrides[name] || AN.rolesOf(card);
+  anOverrides[name] = on ? [...new Set([...cur, role])] : cur.filter(x => x !== role);
+  LS.set('an-roles', anOverrides); renderAnalysis();
+  const open = $(`#anHealth [data-addrole="${role}"]`)?.closest('details'); if (open) open.open = true;
+}
+
+function renderOdds(a) {
+  const onPlay = document.querySelector('input[name=anPlay]:checked').value === 'play';
+  const cats = AN.oddsCategories(a);
+  const turns = [1, 2, 3, 4, 5, 6];
+  const rows = [['Land drop every turn', t => AN.atLeast(a.n, a.lands, AN.seenBy(t, onPlay), t), a.lands]];
+  for (const k of ['role-ramp', 'role-draw', 'role-removal', 'creature', 'cheap', 'role-wipe']) if (cats[k].count) rows.push([`${cats[k].label} (${cats[k].count})`, t => AN.atLeast(a.n, cats[k].count, AN.seenBy(t, onPlay), 1), cats[k].count]);
+  $('#anOdds').innerHTML = `<table class="an-odds"><thead><tr><th>At least one…</th>${turns.map(t => `<th>T${t}</th>`).join('')}</tr></thead><tbody>${rows.map(([l, f]) => `<tr><td>${esc(l)}</td>${turns.map(t => { const p = f(t); return `<td class="${p >= 0.8 ? 'hi' : p >= 0.5 ? 'mid' : 'lo'}">${pct(p)}</td>`; }).join('')}</tr>`).join('')}</tbody></table>
+    <p class="hint small">Chance of having it in your hand by each turn, from a ${a.n}-card library. The land row means one land for every turn so far.</p>`;
+  const sel = $('#anCat'); const keep = sel.value;
+  sel.innerHTML = Object.entries(cats).filter(([, c]) => c.count).map(([k, c]) => `<option value="${k}">${esc(c.label.toLowerCase())} (${c.count})</option>`).join('');
+  if (keep && cats[keep]) sel.value = keep;
+  calcOdds(a, cats, onPlay);
+  $('#anHandOdds').textContent = `Opening 7 with 2–4 lands: ${pct(AN.landHand(a, 2, 4))}. With 3–4 lands: ${pct(AN.landHand(a, 3, 4))}. No lands at all: ${pct(AN.landHand(a, 0, 0))}.`;
+}
+function calcOdds(a, cats, onPlay) {
+  const c = cats[$('#anCat').value]; if (!c) return;
+  const k = Math.max(1, +$('#anK').value || 1), t = Math.max(1, +$('#anT').value || 1);
+  $('#anCalcOut').textContent = pct(AN.atLeast(a.n, c.count, AN.seenBy(t, onPlay), k));
+}
+['anK', 'anT', 'anCat'].forEach(id => $('#' + id).addEventListener('input', () => { const a = window.__an?.a; if (a) calcOdds(a, AN.oddsCategories(a), document.querySelector('input[name=anPlay]:checked').value === 'play'); }));
+document.querySelectorAll('input[name=anPlay]').forEach(r => r.addEventListener('change', () => window.__an && renderOdds(window.__an.a)));
+
+// sample hand (London mulligan)
+function drawHand(mull = 0) {
+  const a = window.__an.a; const lib = AN.shuffle(AN.library(a));
+  anHand = { lib, hand: lib.slice(0, 7), next: 7, mull };
+  showHand();
+}
+function showHand() {
+  const { hand, mull } = anHand;
+  const lands = hand.filter(r => r.land).length;
+  $('#anHand').innerHTML = `<p class="hint small">${hand.length} cards · ${lands} land${lands === 1 ? '' : 's'}${mull ? ` · mulligan ${mull}: put ${mull} card${mull > 1 ? 's' : ''} on the bottom` : ''}</p>` +
+    hand.map(r => `<div class="hc ${r.land ? 'land' : ''}"><span class="hc-mv">${r.land ? 'Land' : esc(r.c.faces[0].mana_cost || '—')}</span><span class="hc-n">${esc(r.name)}</span><span class="hc-t">${esc(r.type)}</span></div>`).join('');
+  $('#anMull').disabled = false; $('#anNext').disabled = anHand.next >= anHand.lib.length;
+}
+$('#anDraw7').addEventListener('click', () => drawHand(0));
+$('#anMull').addEventListener('click', () => drawHand((anHand?.mull || 0) + 1));
+$('#anNext').addEventListener('click', () => { if (!anHand) return; anHand.hand.push(anHand.lib[anHand.next++]); showHand(); });
+
+// combos
+function renderCombos(a) {
+  const out = $('#anComboOut');
+  if (!anCombos) { out.innerHTML = '<p class="hint small">Checks your list against Commander Spellbook: combos you already have, and combos that are just one card away.</p>'; return; }
+  const inDeck = anCombos.included, almost = anCombos.almost, colors = anCombos.almostColors;
+  const comboHTML = (v, i, kind) => `<div class="combo">
+      <div class="combo-h">${kind === 'almost' ? `<span class="badge warn">Add ${esc(v.missing.join(' + '))}</span>` : '<span class="badge ok">In your deck</span>'}
+        <strong>${v.cards.map(n => v.missing.includes(n) ? `<u>${esc(n)}</u>` : esc(n)).join(' + ')}</strong></div>
+      <div class="hint small">${v.requires.length ? `Also needs: ${esc(v.requires.join(', '))}. ` : ''}Makes: ${esc(v.produces.slice(0, 4).join(', ') || 'see steps')}</div>
+      <details><summary>How it works</summary>${v.prereq ? `<p class="small"><strong>Setup:</strong> ${esc(v.prereq)}</p>` : ''}<p class="small" style="white-space:pre-line">${esc(v.steps)}</p><a class="small" href="${esc(v.url)}" target="_blank" rel="noopener">Open on Commander Spellbook</a></details>
+      <div class="row tight">${kind === 'almost' ? `<button class="btn small" data-addcard="${esc(v.missing[0])}">Add ${esc(v.missing[0])} to deck</button>` : ''}<button class="btn small ghost" data-explain="${kind}:${i}">Ask the Judge</button></div>
+    </div>`;
+  const stale = anComboSig !== anSig();
+  out.innerHTML = (stale ? '<p class="status warn">Your deck changed since these combos were found. Tap <strong>Find combos</strong> to check again.</p>' : '') + `<p class="hint small">${inDeck.length} combo${inDeck.length === 1 ? '' : 's'} in your deck · ${almost.length} one card away${colors.length ? ` · ${colors.length} more need another color` : ''}. <span class="hint small">Checked ${new Date(anCombos.at).toLocaleDateString()}.</span></p>` +
+    (inDeck.length ? `<h4>In your deck</h4>${inDeck.slice(0, 25).map((v, i) => comboHTML(v, i, 'in')).join('')}` : '<p>No known combos in this list.</p>') +
+    (almost.length ? `<h4>One card away</h4>${almost.slice(0, 15).map((v, i) => comboHTML(v, i, 'almost')).join('')}` : '') +
+    (colors.length ? `<details><summary>Would need another color (${colors.length})</summary>${colors.slice(0, 10).map(v => `<p class="small">${esc(v.cards.join(' + '))} <span class="hint">— add ${esc(v.missing.join(' + '))}</span></p>`).join('')}</details>` : '') +
+    '<p class="hint small">Combo data from <a href="https://commanderspellbook.com" target="_blank" rel="noopener">Commander Spellbook</a>.</p>';
+  out.querySelectorAll('[data-addcard]').forEach(b => b.addEventListener('click', () => addCardToDeck(b.dataset.addcard, b)));
+  out.querySelectorAll('[data-explain]').forEach(b => b.addEventListener('click', () => {
+    const [kind, i] = b.dataset.explain.split(':'); const v = (kind === 'in' ? inDeck : almost)[+i];
+    explainCombo(v);
+  }));
+}
+$('#anCombos').addEventListener('click', async () => {
+  const b = $('#anCombos'); b.disabled = true; b.textContent = 'Searching…';
+  try {
+    await refreshConn().catch(() => {});
+    const data = await findCombos(AN.partsOf(deck), { native: Capacitor.isNativePlatform(), serverOk: !!studio.info?.spellbook, serverBase: studio.base, token: settings.token });
+    anCombos = data; anComboSig = anSig(); LS.set('an-combos', { sig: anComboSig, data });
+    renderAnalysis();
+  } catch (e) { $('#anComboOut').innerHTML = `<p class="status err">${esc(e.message)}</p>`; }
+  finally { b.disabled = false; b.textContent = 'Find combos'; }
+});
+async function explainCombo(v) {
+  for (const n of v.cards) {
+    const d = AN.partsOf(deck).all.find(x => x.card.name === n);
+    let c = d?.card; if (!c) try { c = await exactCard(n); } catch { /* not found */ }
+    if (c && !jgCards.some(x => x.card.id === c.id)) jgCards.push({ name: c.name, card: c });
+  }
+  renderJgCards();
+  showTab('ai-judge');
+  $('#jgInput').value = `How does this combo work, step by step, and how can opponents stop it? ${v.cards.join(' + ')}${v.requires.length ? ` (also needs ${v.requires.join(', ')})` : ''}.`;
+  $('#jgInput').focus();
+}
+
+// add a card to the deck list text, then re-check
+async function addCardToDeck(name, btn) {
+  const t = $('#deckText');
+  if (new RegExp(`^\\s*\\d+x?\\s+${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'im').test(t.value)) { if (btn) btn.textContent = 'Already in deck'; return; }
+  t.value = t.value.replace(/\s*$/, '') + `\n1 ${name}\n`;
+  LS.set('deckText', t.value);
+  if (btn) { btn.disabled = true; btn.textContent = 'Adding…'; }
+  await checkDeck();
+  const fk = anFormat();
+  if (AN.FORMATS[fk].exact) { const a = AN.analyze(deck, fk, anOverrides); if (a.total > AN.FORMATS[fk].size) alert(`Added ${name}. The deck now has ${a.total} cards, so cut ${a.total - AN.FORMATS[fk].size} in Deck list.`); }
+  renderAnalysis();
+}
+
+// suggestions from Scryfall for a weak role
+async function suggestFor(role, a) {
+  const box = $('#anSuggest'); box.hidden = false;
+  box.innerHTML = `<p class="hint small">Looking for ${esc(role === 'lands' ? 'lands' : AN.ROLE_LABEL[role].toLowerCase())}…</p>`;
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  const have = new Set(a.rows.map(r => r.name.toLowerCase()));
+  let list = [];
+  for (const useTags of [true, false]) {
+    const q = AN.suggestQuery(role, a, { useTags });
+    try {
+      const r = await getJson(`https://api.scryfall.com/cards/search?order=edhrec&q=${encodeURIComponent(q)}`);
+      list = (r.data || []).filter(c => !have.has(c.name.toLowerCase())); if (list.length) break;
+    } catch { /* try the plain-text search */ }
+  }
+  if (!list.length) { box.innerHTML = '<p class="hint small">No suggestions found (Scryfall may be unreachable).</p>'; return; }
+  const owned = c => coll.sources.length && collOwned({ name: c.name, faces: [{ name: c.card_faces?.[0]?.name || c.name }] }) > 0;
+  list.sort((x, y) => ($('#anOwned').checked ? owned(y) - owned(x) : 0));
+  box.innerHTML = `<div class="row tight"><strong>${esc(role === 'lands' ? 'Lands' : AN.ROLE_LABEL[role])} to consider</strong><button class="btn small ghost" id="anSugX">Close</button></div>` +
+    list.slice(0, 12).map(c => `<div class="sg"><span class="sg-n"><a href="${esc(c.scryfall_uri)}" target="_blank" rel="noopener">${esc(c.name)}</a>${owned(c) ? ' <span class="badge ok">owned</span>' : ''}</span><span class="hint small">${esc(c.mana_cost || '')} ${c.prices?.usd ? '$' + esc(c.prices.usd) : ''}</span><button class="btn small" data-add="${esc(c.name)}">Add</button></div>`).join('') +
+    '<p class="hint small">Popular picks from Scryfall, legal in your format and colors.</p>';
+  $('#anSugX').addEventListener('click', () => { box.hidden = true; });
+  box.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => addCardToDeck(b.dataset.add, b)));
+}
+
+// AI review
+$('#anAI').addEventListener('click', async () => {
+  const st = window.__an; if (!st) return;
+  const b = $('#anAI'); b.disabled = true; b.textContent = 'Reviewing…';
+  $('#anAIOut').innerHTML = '<p class="hint small">Thinking it over…</p>';
+  try {
+    const ctx = await chatCtx();
+    const list = AN.partsOf(deck);
+    const deckText = [list.commanders.length ? 'Commander' : '', ...list.commanders.map(d => `1 ${d.card.name}`), 'Deck', ...list.main.map(d => `${d.entry.qty} ${d.card.name}`)].filter(Boolean).join('\n');
+    const ownedNames = $('#anOwned').checked && coll.sources.length ? [...new Set(coll.sources.flatMap(s => Object.keys(s.map)))].filter(n => !deck.some(d => normName(d.card.name) === n)).slice(0, 400).join('; ') : '';
+    const goal = { balanced: 'Make it play better without changing its power level much.', power: 'Make it stronger.', casual: 'Keep it casual and fun; avoid oppressive cards, tutors and fast combos.', bracket: 'Keep it in its current Commander bracket.' }[$('#anGoal').value];
+    const budget = +$('#anBudget').value;
+    const text = `Goal: ${goal}\n${budget ? `Budget: at most $${budget} per added card.\n` : ''}\nApp summary:\n${AN.summaryForAI(st.a, st.h, st.br, st.wc, anCombos, { owned: ownedNames })}\n\nDecklist:\n${deckText}`;
+    const r = await chat({ system: AN_SYSTEM, messages: [{ role: 'user', text }], thinking: 'medium' }, ctx);
+    const m = r.text.match(/```swaps\s*([\s\S]*?)```/);
+    const swaps = m ? m[1].split('\n').map(l => l.trim()).filter(l => /^[-+]\s*/.test(l)).map(l => ({ add: l[0] === '+', name: l.replace(/^[-+]\s*(\d+x?\s+)?/, '').trim() })) : [];
+    const shown = r.text.replace(/```swaps[\s\S]*?```/, '').trim();
+    $('#anAIOut').innerHTML = md(shown) + (swaps.length ? `<div class="deck-found"><strong>${swaps.filter(x => !x.add).length} cuts, ${swaps.filter(x => x.add).length} adds</strong>
+      <div class="row tight"><button class="btn primary" id="anApply">Apply these swaps</button></div></div>` : '');
+    if (swaps.length) $('#anApply').addEventListener('click', () => applySwaps(swaps));
+  } catch (e) { $('#anAIOut').innerHTML = `<p class="status err">${esc(e.message)}</p>`; }
+  finally { b.disabled = false; b.textContent = 'Review my deck'; }
+});
+async function applySwaps(swaps) {
+  const single = AN.FORMATS[anFormat()].copies === 1;
+  const inDeck = n => AN.partsOf(deck).all.some(d => d.card.name.toLowerCase() === n.toLowerCase());
+  const cuts = swaps.filter(x => !x.add).map(x => x.name);
+  const skipped = single ? swaps.filter(x => x.add && inDeck(x.name)).map(x => x.name) : [];
+  const adds = swaps.filter(x => x.add && !skipped.includes(x.name)).map(x => x.name);
+  if (!confirm(`Change the deck list?\n\nCut (${cuts.length}):\n${cuts.join('\n')}\n\nAdd (${adds.length}):\n${adds.join('\n')}${skipped.length ? `\n\nAlready in your deck, not added again:\n${skipped.join('\n')}` : ''}`)) return;
+  const t = $('#deckText'); let lines = t.value.split('\n');
+  for (const n of cuts) {
+    const re = new RegExp(`^(\\s*)(\\d+)(x?\\s+)${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s*(?:\\(.*)?)$`, 'i');
+    const i = lines.findIndex(l => re.test(l)); if (i < 0) continue;
+    const [, sp, q, x, rest] = lines[i].match(re);
+    if (+q > 1) lines[i] = `${sp}${+q - 1}${x}${n}${rest}`; else lines.splice(i, 1);
+  }
+  t.value = lines.join('\n').replace(/\s*$/, '') + '\n' + adds.map(n => `1 ${n}`).join('\n') + '\n';
+  LS.set('deckText', t.value);
+  $('#anApply').disabled = true; $('#anApply').textContent = 'Applying…';
+  await checkDeck(); renderAnalysis();
+  $('#anApply').textContent = 'Applied ✓';
+}
 
 // ---------- start on Home (unless something already opened a section) ----------
 if (curKey() === 'home') { updateChrome('home'); renderHome(); }

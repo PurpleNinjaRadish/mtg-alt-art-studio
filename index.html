@@ -62,6 +62,75 @@
       <div id="deckList" class="decklist"></div>
     </section>
 
+    <!-- ANALYSIS -->
+    <section id="tab-analysis" class="tab">
+      <div class="an-top">
+        <label class="an-fmt">Format <select id="anFormat"></select></label>
+        <button class="btn" id="anRefresh">Refresh card data</button>
+      </div>
+      <p id="anEmpty" class="hint">Check a deck in <strong>Deck list</strong> first, then come back here.</p>
+      <div id="anBody" hidden>
+        <div class="an-cards" id="anSummary"></div>
+
+        <h3>Mana curve</h3>
+        <div class="an-curve" id="anCurve"></div>
+        <p class="hint small" id="anCurveNote"></p>
+
+        <h3>Colors: symbols vs. sources</h3>
+        <div id="anColors" class="an-bars"></div>
+
+        <h3>Card types</h3>
+        <div id="anTypes" class="an-chips"></div>
+
+        <h3>Where it’s weak and what it needs</h3>
+        <div id="anHealth" class="an-health"></div>
+        <div id="anSuggest" class="an-suggest" hidden></div>
+
+        <h3>Odds of drawing it</h3>
+        <div class="row tight"><label class="check small"><input type="radio" name="anPlay" value="play" checked /> On the play</label><label class="check small"><input type="radio" name="anPlay" value="draw" /> On the draw</label></div>
+        <div id="anOdds" class="an-table-wrap"></div>
+        <div class="an-calc">
+          <span>Chance of at least</span>
+          <input id="anK" type="number" min="1" max="20" value="1" aria-label="How many" />
+          <select id="anCat" aria-label="Kind of card"></select>
+          <span>by turn</span>
+          <input id="anT" type="number" min="1" max="20" value="3" aria-label="Turn" />
+          <strong id="anCalcOut">—</strong>
+        </div>
+        <p class="hint small" id="anHandOdds"></p>
+
+        <h3>Sample hand</h3>
+        <div class="row tight">
+          <button class="btn" id="anDraw7">Draw 7</button>
+          <button class="btn ghost" id="anMull" disabled>Mulligan</button>
+          <button class="btn ghost" id="anNext" disabled>Draw a card</button>
+        </div>
+        <div id="anHand" class="an-hand"></div>
+
+        <h3>Combos</h3>
+        <div class="row tight"><button class="btn" id="anCombos">Find combos</button><span class="hint small">From Commander Spellbook</span></div>
+        <div id="anComboOut"></div>
+
+        <h3>Win conditions</h3>
+        <div id="anWin"></div>
+
+        <h3 id="anBracketH">Commander bracket</h3>
+        <div id="anBracket"></div>
+
+        <h3>Cost and collection</h3>
+        <div id="anCost"></div>
+
+        <h3>AI deck review</h3>
+        <div class="an-ai-opts">
+          <label>Budget for adds ($) <input id="anBudget" type="number" min="0" step="5" placeholder="no limit" /></label>
+          <label class="check small"><input type="checkbox" id="anOwned" checked /> Prefer cards I own</label>
+          <label>Goal <select id="anGoal"><option value="balanced">Make it play better</option><option value="power">Make it stronger</option><option value="casual">Keep it casual and fun</option><option value="bracket">Keep it in its bracket</option></select></label>
+        </div>
+        <div class="row tight"><button class="btn primary" id="anAI">Review my deck</button><span class="hint small">Uses your chat AI (small cost per review)</span></div>
+        <div id="anAIOut" class="an-ai-out"></div>
+      </div>
+    </section>
+
     <!-- COLLECTION -->
     <section id="tab-collection" class="tab">
       <div class="coll-box" id="collBox">

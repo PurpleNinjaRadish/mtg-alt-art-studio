@@ -1,7 +1,7 @@
 // Scryfall lookups: the single source of truth for every word printed on a card.
 // Rules followed: ~100 ms between requests, results cached 24 h, no paywall.
 const API = 'https://api.scryfall.com';
-const CACHE_KEY = 'scryfall-cache-v2';
+const CACHE_KEY = 'scryfall-cache-v3';
 const DAY = 24 * 60 * 60 * 1000;
 const DFC_LAYOUTS = new Set(['transform', 'modal_dfc', 'double_faced_token', 'reversible_card', 'battle', 'art_series']);
 
@@ -71,6 +71,13 @@ export function toCardData(c) {
     set: c.set, collector_number: c.collector_number,
     scryfall_uri: c.scryfall_uri,
     commander: c.legalities?.commander || null,   // legal | banned | not_legal
+    legalities: c.legalities || {},
+    cmc: c.cmc ?? 0,
+    produced_mana: c.produced_mana || [],
+    keywords: c.keywords || [],
+    prices: { usd: c.prices?.usd ?? null, usd_foil: c.prices?.usd_foil ?? null },
+    game_changer: !!c.game_changer,
+    edhrec_rank: c.edhrec_rank ?? null,
     faces,
     verifiedAt: Date.now(),
   };

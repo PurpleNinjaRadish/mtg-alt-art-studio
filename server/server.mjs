@@ -18,7 +18,7 @@ const LINK_HOSTS = /^(drive\.google\.com|drive\.usercontent\.google\.com|docs\.g
 const IMG_HOSTS = /^(cards\.scryfall\.io|svgs\.scryfall\.io|drive\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 const MAX_BODY = 25 * 1024 * 1024;
 const RATE = +process.env.RATE_PER_MIN || 30;            // image requests per minute per IP
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const MODEL_OK = /^gemini-[a-z0-9.\-]+$/;   // image models for art, text models for the AI chat and judge
 
 const MIME = {
@@ -133,7 +133,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/api/')) {
     cors(res);
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, mpc: !!MPC_SERVER, ck: true, link: true, tokenRequired: !!TOKEN });
+    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, mpc: !!MPC_SERVER, ck: true, link: true, spellbook: true, tokenRequired: !!TOKEN });
     // MPC Autofill search, passed to the backend set in MPC_SERVER
     const mp = pathname.match(/^\/api\/mpc\/(editorSearch|cards|sources)$/);
     if (mp) {
@@ -154,6 +154,18 @@ const server = http.createServer(async (req, res) => {
         const map = await ckMap();
         return json(res, 200, { prices: Object.fromEntries(names.slice(0, 500).map(n => [n, map[n]]).filter(([, v]) => v)) });
       } catch (e) { return json(res, 502, { error: { message: 'Could not get Card Kingdom prices: ' + e.message } }); }
+    }
+    // Commander Spellbook combo search (find-my-combos), passed through as-is
+    if (pathname === '/api/spellbook/find-my-combos' && req.method === 'POST') {
+      if (TOKEN && req.headers['x-studio-token'] !== TOKEN) return json(res, 401, { error: { message: 'Wrong or missing server access code.' } });
+      try {
+        const body = await readBody(req);
+        if (body.length > 400000) return json(res, 413, { error: { message: 'Deck too large' } });
+        const r = await fetch('https://backend.commanderspellbook.com/find-my-combos', { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': `Azorize/${VERSION}` }, body });
+        const txt = await r.text();
+        res.writeHead(r.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(txt);
+      } catch (e) { return json(res, 502, { error: { message: 'Commander Spellbook unreachable: ' + e.message } }); }
     }
     // Your collection CSV from a public Google Drive / Google Sheets link (text only, 20 MB max)
     if (pathname === '/api/collection-link' && req.method === 'GET') {

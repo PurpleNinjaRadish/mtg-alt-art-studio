@@ -6,11 +6,26 @@
 
 | Mode | Sections |
 |---|---|
-| **Build** (blue) | AI deck builder, Deck list |
+| **Build** (blue) | AI deck builder, Deck list, Analysis |
 | **Create** (red) | Art, Style, Frame, Single card, Convert |
 | **Print** (white) | Print sheets, gold paper, PDF / MPC export |
 | **Collection** (green) | What you own, what to buy, Google Drive link |
 | **Judge** (gold) | Rules judge with camera and voice |
+
+### Deck analysis (Build → Analysis)
+
+Works for Commander, Brawl, Historic Brawl, Oathbreaker, Standard, Pioneer, Modern, Legacy, Vintage, Pauper and casual 60-card decks (it guesses the format; you can change it).
+
+- **Free and instant** (from the Scryfall data already loaded): legality for the format, mana curve, color symbols vs. mana sources, card types, and card roles (ramp, draw, removal, wipes, protection, tutors, recursion). Tap a role to see the cards; remove or add cards to a role if the app read one wrong.
+- **Where it’s weak and what it needs:** each count is checked against typical targets for the format, with a **Suggest cards** button that searches Scryfall for popular, legal cards in your colors (cards you own are marked).
+- **Odds of drawing it:** a table of the chance to have lands, ramp, draw, removal, creatures and cheap spells by turns 1–6 (on the play or draw), a calculator for “at least N of a kind by turn T”, and opening-hand land odds. A **sample hand** with London mulligan.
+- **Combos** from [Commander Spellbook](https://commanderspellbook.com): combos in the deck, combos one card away (with an *Add* button) and ones that need another color. *Ask the Judge* explains any combo step by step.
+- **Win plan:** finds the deck’s finishers (combo wins, alternate wins, drain, overrun, big evasive threats, burn and creature pressure in 60-card decks) and says whether it has a clear win plan or plays like a fun / value deck.
+- **Commander bracket estimate** using the Commander Format Panel rules of December 14, 2026 (Game Changer categories, two-card combos, mass land denial, extra-turn chains).
+- **Cost and collection:** total price, most expensive cards, and what you still need from your collection.
+- **AI deck review** (uses your chat AI): strengths, weak spots, win plan and ranked swaps, with a budget, a goal and “prefer cards I own”. **Apply these swaps** shows the changes first, then updates the deck list.
+
+Combos need the Android app or the Docker server (route `/api/spellbook/find-my-combos`); browsers on their own can’t reach Commander Spellbook.
 
 Settings (gear icon) holds the API keys and the *Advanced mode* switch. On Android, Back goes to the previous section, then Home, then leaves the app.
 
