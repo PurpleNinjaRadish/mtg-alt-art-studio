@@ -14,10 +14,11 @@ const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || '';
 const TOKEN = process.env.STUDIO_TOKEN || '';            // optional access code
 const MPC_SERVER = (process.env.MPC_SERVER || '').replace(/\/+$/, ''); // an MPC Autofill backend, e.g. your own
 // hosts the image fetcher may read from (card images for the web version, which can't fetch them itself)
+const LINK_HOSTS = /^(drive\.google\.com|drive\.usercontent\.google\.com|docs\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 const IMG_HOSTS = /^(cards\.scryfall\.io|svgs\.scryfall\.io|drive\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 const MAX_BODY = 25 * 1024 * 1024;
 const RATE = +process.env.RATE_PER_MIN || 30;            // image requests per minute per IP
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const MODEL_OK = /^gemini-[a-z0-9.\-]+$/;   // image models for art, text models for the AI chat and judge
 
 const MIME = {
@@ -132,7 +133,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/api/')) {
     cors(res);
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, mpc: !!MPC_SERVER, ck: true, tokenRequired: !!TOKEN });
+    if (pathname === '/api/health') return json(res, 200, { app: 'mtg-alt-art-studio', version: VERSION, gemini: !!KEY, providers: { gemini: !!KEY, openai: !!OPENAI_KEY, openrouter: !!OPENROUTER_KEY }, mpc: !!MPC_SERVER, ck: true, link: true, tokenRequired: !!TOKEN });
     // MPC Autofill search, passed to the backend set in MPC_SERVER
     const mp = pathname.match(/^\/api\/mpc\/(editorSearch|cards|sources)$/);
     if (mp) {
@@ -153,6 +154,22 @@ const server = http.createServer(async (req, res) => {
         const map = await ckMap();
         return json(res, 200, { prices: Object.fromEntries(names.slice(0, 500).map(n => [n, map[n]]).filter(([, v]) => v)) });
       } catch (e) { return json(res, 502, { error: { message: 'Could not get Card Kingdom prices: ' + e.message } }); }
+    }
+    // Your collection CSV from a public Google Drive / Google Sheets link (text only, 20 MB max)
+    if (pathname === '/api/collection-link' && req.method === 'GET') {
+      if (TOKEN && req.headers['x-studio-token'] !== TOKEN) return json(res, 401, { error: { message: 'Wrong or missing server access code.' } });
+      let u;
+      try { u = new URL(new URL(req.url, 'http://x').searchParams.get('u') || ''); } catch { return json(res, 400, { error: { message: 'Bad link' } }); }
+      if (u.protocol !== 'https:' || !LINK_HOSTS.test(u.hostname)) return json(res, 403, { error: { message: 'Only Google Drive and Google Sheets links are allowed.' } });
+      try {
+        const r = await fetch(u, { redirect: 'follow' });
+        if (!LINK_HOSTS.test(new URL(r.url).hostname)) return json(res, 403, { error: { message: 'Google sent us to a sign-in page. Share the file with “Anyone with the link”.' } });
+        if (!r.ok) return json(res, r.status, { error: { message: `Google answered ${r.status}. Check the file is shared with “Anyone with the link”.` } });
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length > 20 * 1024 * 1024) return json(res, 413, { error: { message: 'File too large (20 MB max)' } });
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(buf);
+      } catch (e) { return json(res, 502, { error: { message: 'Could not download the file: ' + e.message } }); }
     }
     // card / symbol images from a short list of hosts
     if (pathname === '/api/img' && req.method === 'GET') {

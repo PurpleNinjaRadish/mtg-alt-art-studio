@@ -57,6 +57,19 @@
           <textarea id="collPaste" rows="4" placeholder="4 Lightning Bolt&#10;1 Sol Ring"></textarea>
           <button id="collPasteAdd" class="btn">Add to my collection</button>
         </div>
+        <details class="sub-box" id="collLinkBox">
+          <summary>Keep it updated from Google Drive</summary>
+          <p class="hint small">Save your ManaBox <em>Export → CSV</em> to Google Drive, share it as <strong>“Anyone with the link”</strong>, and paste the link here. The app downloads it again once a day. To update, upload the new export over the old one in Drive (⋮ → Manage versions → Upload new version) so the link stays the same. A Google Sheets link works too. Anyone with the link can see this one file.</p>
+          <input id="collLink" type="url" inputmode="url" placeholder="https://drive.google.com/file/d/…" />
+          <div class="row tight">
+            <button id="collLinkUse" class="btn">Use this link</button>
+            <button id="collLinkRefresh" class="btn ghost" hidden>Refresh now</button>
+            <button id="collLinkForget" class="btn ghost" hidden>Stop using it</button>
+          </div>
+          <label class="check small"><input type="checkbox" id="collLinkAuto" checked /> Refresh once a day</label>
+          <p id="collLinkStatus" class="hint small"></p>
+          <p class="hint small">Works in the Android app, or the web version with your Docker server connected. Browsers on their own can’t download from Drive.</p>
+        </details>
         <div id="collSources" class="chips"></div>
         <div id="collSummary" class="coll-summary"></div>
         <div class="row tight">

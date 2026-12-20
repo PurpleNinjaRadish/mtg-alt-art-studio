@@ -118,3 +118,54 @@ export function buildCk(rows, base) {
   return m;
 }
 export const tcgMassEntry = items => `https://www.tcgplayer.com/massentry?productline=Magic&c=${encodeURIComponent(items.map(i => `${i.qty} ${i.name}`).join('||'))}`;
+
+// ---------- collection from a shared link (Google Drive, Google Sheets, or any https CSV) ----------
+// Turns a share link into a direct-download address. Returns null if it isn't a link we understand.
+export function linkToDownload(link) {
+  let u;
+  try { u = new URL(String(link || '').trim()); } catch { return null; }
+  if (u.protocol !== 'https:') return null;
+  const h = u.hostname;
+  const idFromPath = u.pathname.match(/\/d\/([A-Za-z0-9_-]{10,})/)?.[1];
+  if (h === 'docs.google.com' && u.pathname.includes('/spreadsheets/') && idFromPath) {
+    const gid = u.searchParams.get('gid') || u.hash.match(/gid=(\d+)/)?.[1];
+    return { kind: 'Google Sheets', id: idFromPath, url: `https://docs.google.com/spreadsheets/d/${idFromPath}/export?format=csv${gid ? `&gid=${gid}` : ''}` };
+  }
+  if (h === 'drive.google.com' || h === 'drive.usercontent.google.com') {
+    const id = idFromPath || u.searchParams.get('id');
+    if (!id) return null;
+    return { kind: 'Google Drive', id, url: `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t` };
+  }
+  return { kind: 'Link', id: u.href, url: u.href };
+}
+
+// What went wrong, in plain words, when the link gave back a web page instead of a file.
+export function linkProblem(text) {
+  const t = String(text || '').slice(0, 4000).toLowerCase();
+  if (!/^\s*(<!doctype html|<html)/.test(t)) return null;
+  if (t.includes('accounts.google.com') || t.includes('sign in') || t.includes('request access') || t.includes('you need access'))
+    return 'Google asked for a sign-in, so the file isn’t public. In Drive, open Share → General access → “Anyone with the link”.';
+  if (t.includes('virus') || t.includes('too large'))
+    return 'Google showed its “can’t scan this file” page. Try a smaller file, or share it as a Google Sheet.';
+  return 'The link opened a web page instead of a file. Use the file’s own share link from Drive.';
+}
+
+// Download the shared file's text. Android: native HTTP. Docker server: its /api/collection-link route.
+// Plain web: browsers block Google Drive downloads, so it says so.
+export async function fetchCollectionLink(link, { serverBase, serverOk, token, native, getText } = {}) {
+  const d = linkToDownload(link);
+  if (!d) throw new Error('That doesn’t look like a share link. Paste the link from Drive → Share → Copy link.');
+  let text;
+  if (native) text = await getText(d.url);
+  else if (serverOk) {
+    const r = await fetch(`${(serverBase || '').replace(/\/$/, '')}/api/collection-link?u=${encodeURIComponent(d.url)}`, { headers: token ? { 'x-studio-token': token } : {} });
+    if (!r.ok) { let m = `${r.status}`; try { m = (await r.json()).error?.message || m; } catch { /* not json */ } throw new Error(m); }
+    text = await r.text();
+  } else {
+    try { const r = await fetch(d.url); if (!r.ok) throw new Error(r.status); text = await r.text(); }
+    catch { throw new Error('The web version can’t download from Google Drive (the browser blocks it). Use the Android app, or connect your Docker server in ⚙ Settings.'); }
+  }
+  const bad = linkProblem(text);
+  if (bad) throw new Error(bad);
+  return { text, kind: d.kind };
+}

@@ -14,10 +14,11 @@ import { buildPdf, layout as printLayout, addBleed, previewSVG, PRINT_BASE, BUIL
 import { matchFrame } from './frameMatch.js';
 import { patchText, patchFace, PATCH_BASE } from './patch.js';
 import { scryfallArts, mpcArts, imageData, toCardImage } from './artfind.js';
-import { parseCollection, looksLikeCollection, normName, scryfallCheapest, cardKingdomPrices, ckSearchUrl, tcgMassEntry } from './collection.js';
+import { parseCollection, looksLikeCollection, normName, scryfallCheapest, cardKingdomPrices, ckSearchUrl, tcgMassEntry, fetchCollectionLink, linkToDownload } from './collection.js';
 import { chat, CHAT_MODELS, DECK_SYSTEM, JUDGE_SYSTEM, extractDeck } from './chat.js';
 import { listen, speak, stopSpeaking, canListen } from './voice.js';
 import * as store from './store.js';
+import { getText } from './net.js';
 import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName } from './files.js';
 
 const $ = s => document.querySelector(s);
@@ -2532,7 +2533,63 @@ $('#collCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(text); $('#collCopy').textContent = 'Copied ✓'; setTimeout(() => ($('#collCopy').textContent = 'Copy buy list'), 1800); }
   catch { prompt('Copy your buy list:', text); }
 });
-store.get('collection-v1').then(c => { if (c?.sources) coll = c; renderCollection(); renderPrintUI(); }).catch(() => {});
+// ---- collection from a shared Google Drive / Sheets link, refreshed once a day ----
+const LINK_LABEL = 'Shared link';
+const DAY = 20 * 3600 * 1000;        // "daily": refresh if the last good copy is over 20 hours old
+let linkBusy = false;
+function renderLink() {
+  const L = coll.link || {};
+  $('#collLink').value = L.url || '';
+  const when = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const parts = [];
+  if (L.okAt) parts.push(`Last updated ${when(L.okAt)} · ${L.total ?? '?'} cards`);
+  if (L.error) parts.push(`<span class="warn">Last try ${when(L.tryAt)} failed: ${esc(L.error)}${L.okAt ? ' Still using the last good copy.' : ''}</span>`);
+  if (L.url && !parts.length) parts.push('Not downloaded yet.');
+  if (L.url) parts.push(L.auto === false ? 'Daily refresh is off.' : 'Refreshes once a day when you open the app.');
+  $('#collLinkStatus').innerHTML = parts.join('<br>');
+  $('#collLinkAuto').checked = L.auto !== false;
+  $('#collLinkRefresh').hidden = $('#collLinkForget').hidden = !L.url;
+}
+async function refreshLink({ quiet = false } = {}) {
+  const L = coll.link;
+  if (!L?.url || linkBusy) return;
+  linkBusy = true; const btn = $('#collLinkRefresh'); btn.disabled = true; btn.textContent = 'Downloading…';
+  L.tryAt = Date.now();
+  try {
+    const { text, kind } = await fetchCollectionLink(L.url, { serverBase: studio.base, serverOk: !!studio.info?.link, token: settings.token, native: Capacitor.isNativePlatform(), getText });
+    const r = parseCollection(text, 'collection.csv');
+    if (!r.total) throw new Error('The file downloaded, but no cards were found in it. Is it your ManaBox CSV export?');
+    coll.sources = coll.sources.filter(x => x.label !== LINK_LABEL);
+    coll.sources.push({ id: 'link', label: LINK_LABEL, kind: `${r.kind} via ${kind}`, at: Date.now(), total: r.total, map: r.map, link: true });
+    Object.assign(L, { okAt: Date.now(), total: r.total, error: '' });
+    await saveColl(); renderCollection(); renderPrintUI();
+  } catch (e) {
+    L.error = e.message || String(e); await saveColl();
+    if (!quiet) alert(L.error);
+  } finally { linkBusy = false; btn.disabled = false; btn.textContent = 'Refresh now'; renderLink(); }
+}
+function maybeAutoRefresh() {
+  const L = coll.link;
+  if (L?.url && L.auto !== false && Date.now() - (L.okAt || 0) > DAY && Date.now() - (L.tryAt || 0) > 15 * 60 * 1000) refreshLink({ quiet: true });
+}
+$('#collLinkUse').addEventListener('click', async () => {
+  const url = $('#collLink').value.trim();
+  if (!url) return;
+  if (!linkToDownload(url)) { alert('That doesn’t look like a link. In Google Drive, tap ⋮ → Share → Copy link, then paste it here.'); return; }
+  coll.link = { url, auto: coll.link?.auto !== false };
+  await saveColl(); renderLink(); refreshLink();
+});
+$('#collLinkRefresh').addEventListener('click', () => refreshLink());
+$('#collLinkAuto').addEventListener('change', async e => { if (!coll.link) return; coll.link.auto = e.target.checked; await saveColl(); renderLink(); });
+$('#collLinkForget').addEventListener('click', async () => {
+  if (!confirm('Stop using this link? Cards from it are removed from your collection.')) return;
+  delete coll.link; coll.sources = coll.sources.filter(x => x.label !== LINK_LABEL);
+  await saveColl(); renderLink(); renderCollection(); renderPrintUI();
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') maybeAutoRefresh(); });
+if (Capacitor.isNativePlatform()) import('@capacitor/app').then(({ App }) => App.addListener('resume', maybeAutoRefresh)).catch(() => {});
+
+store.get('collection-v1').then(c => { if (c?.sources) coll = c; renderCollection(); renderPrintUI(); renderLink(); setTimeout(maybeAutoRefresh, 2500); }).catch(() => {});
 
 // ---------- AI: deck builder chat and rules judge ----------
 function md(text) {
