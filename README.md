@@ -22,6 +22,12 @@ Turn a Moxfield decklist into a print-ready deck of alt-art **playtest proxies**
    - **Card images with bleed (ZIP):** one PNG per card, ready for Proxxied or a print shop.
    - **MPC Autofill order (ZIP):** `order.xml` plus your card images with ⅛ inch bleed. Unzip it, run the MPC Autofill desktop tool in that folder and pick the order. It uploads your images to MakePlayingCards, with no Google Drive needed.
 
+**AI tab:**
+- **Deck builder:** chat with a Magic deck-building AI, focused on Commander. When it gives a decklist, *Put this deck in my build* fills the Deck tab, checks it with Scryfall, and reports the Commander rules: 100 cards, singleton, color identity, banned or not legal. You can ask it to fix what's flagged.
+- **Rules judge:** add the cards involved by name or by photo (the AI reads the card titles), describe the situation, and get a ruling with Comprehensive Rules numbers. Each card's exact Oracle text and its official Scryfall rulings are sent along. Follow-up questions keep the conversation.
+- **Voice:** tap 🎤 to speak (the Android app uses the phone's speech recognition; in a browser, Chrome's). Turn on *Read answers aloud*, or *Hands-free* to keep talking back and forth.
+- **Choosing the model:** ⚙ Settings → *Chat AI*. Gemini 3.8 Flash is the default; Gemini 4 Argon is better for hard rulings. OpenAI or OpenRouter models work too. With Gemini, *Look things up online* uses Google Search grounding for new cards and current ban lists. It's an AI helper, not an official judge.
+
 **Single card maker (Card tab):** make one card. Write your own (name, cost, type, rules, flavor, P/T, loyalty) or load a real card's text from Scryfall and change it. Upload art or have the AI paint it from a description, optionally matching your style reference, then edit it. Pick a frame preset, download a 300 DPI PNG, or add copies to your deck. Maker cards stay in the deck when you re-check the decklist, and they're saved with projects.
 
 **Reskin names:** give any card a reskin name, in its card view or in the card maker (each face of a double-faced card separately). It shows in the name bar, the real card name stays in small type under it, and the rules text uses the new name. Both are optional in the Frame tab.

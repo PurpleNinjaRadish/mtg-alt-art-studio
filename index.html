@@ -15,6 +15,7 @@
   </header>
   <nav class="tabs" role="tablist">
     <button data-tab="deck" class="active">Deck</button>
+    <button data-tab="ai">AI</button>
     <button data-tab="maker">Card</button>
     <button data-tab="convert">Convert</button>
     <button data-tab="style">Style</button>
@@ -49,6 +50,52 @@
     </section>
 
     <!-- CONVERT -->
+    <section id="tab-ai" class="tab">
+      <div class="seg" role="tablist">
+        <button class="seg-btn active" data-ai="deck">Deck builder</button>
+        <button class="seg-btn" data-ai="judge">Rules judge</button>
+      </div>
+
+      <div id="aiDeck" class="ai-pane">
+        <p class="hint small">Chat with a Magic deck-building AI. Ask for a Commander deck (“Build me a budget Atraxa superfriends deck”), then put its list straight into your build.</p>
+        <div id="dbLog" class="chat-log"></div>
+        <div class="chat-input">
+          <textarea id="dbInput" rows="2" placeholder="e.g. Build a 100-card Ygra, Eater of All deck, mid power, under $150"></textarea>
+          <div class="row tight">
+            <button id="dbMic" class="btn ghost" title="Speak">🎤</button>
+            <button id="dbSend" class="btn primary">Send</button>
+          </div>
+        </div>
+        <div class="row tight"><button id="dbNew" class="btn ghost">New chat</button><label class="check"><input type="checkbox" id="dbSearch" checked /> Look things up online (Gemini)</label></div>
+      </div>
+
+      <div id="aiJudge" class="ai-pane" hidden>
+        <p class="hint small">Add the cards involved (type a name or take a photo), describe what happened, and get a ruling. Answers use each card’s exact Oracle text and official rulings from Scryfall.</p>
+        <div id="jgCards" class="chips"></div>
+        <div class="row tight">
+          <input type="text" id="jgAdd" list="jgNames" placeholder="Add a card by name" autocomplete="off" />
+          <datalist id="jgNames"></datalist>
+          <button id="jgAddBtn" class="btn">Add</button>
+          <label class="file btn ghost" title="Take a photo of the cards">📷 Scan cards<input type="file" id="jgCam" accept="image/*" capture="environment" hidden /></label>
+        </div>
+        <div id="jgLog" class="chat-log"></div>
+        <div class="chat-input">
+          <textarea id="jgInput" rows="3" placeholder="e.g. I attack with Kitchen Finks, it dies to a blocker and has a +1/+1 counter. Does persist bring it back?"></textarea>
+          <div class="row tight">
+            <button id="jgMic" class="btn ghost" title="Speak">🎤 Talk</button>
+            <button id="jgSend" class="btn primary">Ask the judge</button>
+          </div>
+        </div>
+        <div class="row tight">
+          <label class="check"><input type="checkbox" id="jgSpeak" /> Read answers aloud</label>
+          <label class="check"><input type="checkbox" id="jgHands" /> Hands-free (listen again after each answer)</label>
+          <label class="check"><input type="checkbox" id="jgSearch" checked /> Look things up online (Gemini)</label>
+          <button id="jgNew" class="btn ghost">New question</button>
+        </div>
+        <p class="hint small">The AI judge is a helper, not an official judge: for sanctioned events, call a floor judge.</p>
+      </div>
+    </section>
+
     <section id="tab-maker" class="tab">
       <h2>Single card maker</h2>
       <p class="hint">Make one card: a real card with Scryfall's text, or your own design. Upload art or have the AI paint it, then download it or add it to your deck.</p>
@@ -494,6 +541,14 @@
       <label class="lbl">OpenRouter key (filled in automatically when you sign in)
         <input type="password" id="openrouterKey" autocomplete="off" placeholder="sk-or-…" />
       </label>
+      <div class="card-box">
+        <h3>Chat AI (deck builder &amp; judge)</h3>
+        <div class="grid2">
+          <label class="lbl">Service <select id="chatProvider"><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option></select></label>
+          <label class="lbl">Model <input type="text" id="chatModel" list="chatModels" autocomplete="off" /><datalist id="chatModels"></datalist></label>
+        </div>
+        <p class="hint small">Uses the same keys as art (or the Docker server). Gemini 3.8 Flash is quick and cheap; Gemini 4 Argon reasons more carefully for tricky rulings. Only Gemini can look things up online.</p>
+      </div>
       <label class="lbl">MPC Autofill server (for finding card art)
         <input type="url" id="mpcServer" placeholder="https://… — the address of an MPC Autofill backend, e.g. your own" autocomplete="off" />
       </label>

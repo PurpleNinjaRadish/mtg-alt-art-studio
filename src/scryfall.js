@@ -1,7 +1,7 @@
 // Scryfall lookups: the single source of truth for every word printed on a card.
 // Rules followed: ~100 ms between requests, results cached 24 h, no paywall.
 const API = 'https://api.scryfall.com';
-const CACHE_KEY = 'scryfall-cache-v1';
+const CACHE_KEY = 'scryfall-cache-v2';
 const DAY = 24 * 60 * 60 * 1000;
 const DFC_LAYOUTS = new Set(['transform', 'modal_dfc', 'double_faced_token', 'reversible_card', 'battle', 'art_series']);
 
@@ -70,6 +70,7 @@ export function toCardData(c) {
     color_identity: c.color_identity || [],
     set: c.set, collector_number: c.collector_number,
     scryfall_uri: c.scryfall_uri,
+    commander: c.legalities?.commander || null,   // legal | banned | not_legal
     faces,
     verifiedAt: Date.now(),
   };
@@ -145,4 +146,17 @@ export async function fuzzyCard(q) {
 export async function exactCard(name) {
   const { status, json } = await sf('/cards/named?exact=' + encodeURIComponent(name));
   return status === 200 ? toCardData(json) : null;
+}
+
+// Official rulings for a card (Scryfall gathers Wizards' Gatherer rulings).
+const rulingsCache = new Map();
+export async function cardRulings(card) {
+  if (!card?.id || String(card.id).startsWith('mk-')) return [];
+  if (rulingsCache.has(card.id)) return rulingsCache.get(card.id);
+  try {
+    const r = await fetch(`${API}/cards/${card.id}/rulings`);
+    const j = r.ok ? await r.json() : { data: [] };
+    const list = (j.data || []).map(x => ({ date: x.published_at, text: x.comment }));
+    rulingsCache.set(card.id, list); return list;
+  } catch { return []; }
 }

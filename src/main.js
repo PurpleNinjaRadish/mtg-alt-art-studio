@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { TITLE_FONTS, BODY_FONTS, loadFonts, registerCustomFont, customFonts } from './fonts.js';
 import './style.css';
 import { parseDecklist, countCards, csvToDecklist, looksLikeCsv } from './deck.js';
-import { lookupDeck, fuzzyCard, exactCard, autocomplete } from './scryfall.js';
+import { lookupDeck, fuzzyCard, exactCard, autocomplete, cardRulings } from './scryfall.js';
 import { loadPages, detectGrid, cropCell, upscaleCard, upscaleRegion, ART_CROPS, stampProxy, readCard, readRegion, identify, textMatch, textCompare, textExtras, fixPrompt, terminateOcr, compareOpts, stripReminder, selfPattern } from './convert.js';
 import { MODELS, buildPrompt, editPrompt, detectServer, geminiOptions } from './gemini.js';
 import { estimate, spent, resetMonth, money, canBatch, priceFor } from './cost.js';
@@ -14,6 +14,8 @@ import { buildPdf, layout as printLayout, addBleed, previewSVG, PRINT_BASE, BUIL
 import { matchFrame } from './frameMatch.js';
 import { patchText, patchFace, PATCH_BASE } from './patch.js';
 import { scryfallArts, mpcArts, imageData, toCardImage } from './artfind.js';
+import { chat, CHAT_MODELS, DECK_SYSTEM, JUDGE_SYSTEM, extractDeck } from './chat.js';
+import { listen, speak, stopSpeaking, canListen } from './voice.js';
 import * as store from './store.js';
 import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName } from './files.js';
 
@@ -2436,6 +2438,220 @@ $('#mkClear').addEventListener('click', async () => {
 });
 mkFill();
 document.querySelector('[data-tab="maker"]').addEventListener('click', () => mkLater());
+
+// ---------- AI: deck builder chat and rules judge ----------
+function md(text) {
+  const e = esc(String(text || ''));
+  const blocks = [];
+  let h = e.replace(/```(\w*)\n?([\s\S]*?)```/g, (m, lang, code) => { blocks.push(`<pre>${code}</pre>`); return `\u0000${blocks.length - 1}\u0000`; });
+  h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  const out = []; let list = null;
+  for (const line of h.split('\n')) {
+    const ul = /^\s*[-*•]\s+(.*)$/.exec(line), ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+    if (ul || ol) {
+      const t = ul ? 'ul' : 'ol';
+      if (list !== t) { if (list) out.push(`</${list}>`); out.push(`<${t}>`); list = t; }
+      out.push(`<li>${(ul || ol)[1]}</li>`); continue;
+    }
+    if (list) { out.push(`</${list}>`); list = null; }
+    if (/^#{1,4}\s+/.test(line)) { out.push(`<p><strong>${line.replace(/^#{1,4}\s+/, '')}</strong></p>`); continue; }
+    if (line.trim()) out.push(`<p>${line}</p>`);
+  }
+  if (list) out.push(`</${list}>`);
+  return out.join('').replace(/\u0000(\d+)\u0000/g, (m, i) => blocks[+i]);
+}
+async function chatCtx() {
+  await refreshConn().catch(() => {});
+  const p = settings.chatProvider || 'gemini';
+  const has = studio.info && (studio.info.providers ? studio.info.providers[p] : (p === 'gemini' && studio.info.gemini));
+  return { provider: p, model: settings.chatModel || (p === 'gemini' ? CHAT_MODELS.gemini[0] : ''), useServer: !!has, serverBase: studio.base,
+    token: settings.token, geminiKey: settings.apiKey, openaiKey: settings.openaiKey, openrouterKey: settings.openrouterKey };
+}
+function msgHTML(m, i, kind) {
+  if (m.role === 'user') return `<div class="msg user">${esc(m.shown ?? m.text).replace(/\n/g, '<br>')}</div>`;
+  let extra = '';
+  if (kind === 'deck') {
+    const dk = extractDeck(m.text);
+    if (dk) extra = `<div class="deck-found">Deck list: <strong>${dk.total} cards</strong>${dk.commanders.length ? ` · Commander: ${esc(dk.commanders.join(' + '))}` : ''}
+      <div class="row tight"><button class="btn primary" data-usedeck="${i}">Put this deck in my build</button></div></div>`;
+  }
+  const src = m.sources?.length ? `<div class="src">Sources: ${m.sources.slice(0, 5).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>`).join(' · ')}</div>` : '';
+  const speakBtn = kind === 'judge' ? `<div class="row tight"><button class="btn ghost" data-say="${i}">🔊 Read aloud</button></div>` : '';
+  return `<div class="msg ai">${md(m.text)}${extra}${src}${speakBtn}</div>`;
+}
+// settings
+$('#chatProvider').value = settings.chatProvider || 'gemini';
+function fillChatModels() {
+  const p = $('#chatProvider').value;
+  $('#chatModels').innerHTML = (CHAT_MODELS[p] || []).map(m => `<option value="${m}">`).join('');
+  $('#chatModel').placeholder = p === 'gemini' ? CHAT_MODELS.gemini[0] : p === 'openai' ? 'e.g. the OpenAI chat model you use' : 'e.g. google/gemini-3.8-flash';
+  $('#chatModel').value = settings.chatModel || '';
+}
+fillChatModels();
+$('#chatProvider').addEventListener('change', e => { settings.chatProvider = e.target.value; settings.chatModel = ''; saveSettings(); fillChatModels(); });
+$('#chatModel').addEventListener('change', e => { settings.chatModel = e.target.value.trim(); saveSettings(); });
+document.querySelectorAll('[data-ai]').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-ai]').forEach(x => x.classList.toggle('active', x === b));
+  $('#aiDeck').hidden = b.dataset.ai !== 'deck'; $('#aiJudge').hidden = b.dataset.ai !== 'judge';
+}));
+
+// ----- deck builder -----
+let dbHist = LS.get('ai-deck-chat', []);
+function renderDb(thinking = false) {
+  $('#dbLog').innerHTML = (dbHist.length ? '' : '<p class="hint">Tell it your commander, budget and how strong you want the deck. It can also suggest a commander.</p>') +
+    dbHist.map((m, i) => msgHTML(m, i, 'deck')).join('') + (thinking ? '<div class="msg ai think">Thinking…</div>' : '');
+  $('#dbLog').scrollTop = $('#dbLog').scrollHeight;
+}
+async function dbSend() {
+  const q = $('#dbInput').value.trim(); if (!q) return;
+  $('#dbInput').value = ''; dbHist.push({ role: 'user', text: q }); renderDb(true);
+  $('#dbSend').disabled = true;
+  try {
+    const ctx = await chatCtx();
+    const r = await chat({ system: DECK_SYSTEM, messages: dbHist.map(m => ({ role: m.role, text: m.text })), search: $('#dbSearch').checked && ctx.provider === 'gemini', thinking: 'low' }, ctx);
+    dbHist.push({ role: 'assistant', text: r.text, sources: r.sources });
+  } catch (e) { dbHist.push({ role: 'assistant', text: `⚠️ ${e.message}` }); }
+  finally { LS.set('ai-deck-chat', dbHist.slice(-40)); renderDb(); $('#dbSend').disabled = false; }
+}
+$('#dbSend').addEventListener('click', dbSend);
+$('#dbInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); dbSend(); } });
+$('#dbNew').addEventListener('click', () => { if (dbHist.length && !confirm('Start a new deck chat?')) return; dbHist = []; LS.set('ai-deck-chat', dbHist); renderDb(); });
+$('#dbLog').addEventListener('click', async e => {
+  const b = e.target.closest('[data-usedeck]'); if (!b) return;
+  const dk = extractDeck(dbHist[+b.dataset.usedeck].text); if (!dk) return;
+  if ($('#deckText').value.trim() && !confirm('Replace the decklist on the Deck tab with this one?\n\n(Save your current project first if you want to keep it.)')) return;
+  const cmd = new Set(dk.commanders.map(n => n.toLowerCase()));
+  const lines = [];
+  if (dk.commanders.length) { lines.push('Commander'); for (const c of dk.cards) if (cmd.has(c.name.toLowerCase())) lines.push(`${c.qty} ${c.name}`); lines.push('', 'Deck'); }
+  for (const c of dk.cards) if (!cmd.has(c.name.toLowerCase())) lines.push(`${c.qty} ${c.name}`);
+  $('#deckText').value = lines.join('\n'); LS.set('deckText', $('#deckText').value);
+  showTab('deck');
+  await checkDeck();
+  const report = commanderReport(dk.commanders);
+  $('#deckStatus').textContent = report.summary;
+  dbHist.push({ role: 'assistant', text: `**Deck check:** ${report.summary}${report.issues.length ? '\n' + report.issues.map(x => '- ' + x).join('\n') + '\n\nAsk me to fix these and I’ll send a corrected list.' : ''}` });
+  LS.set('ai-deck-chat', dbHist.slice(-40)); renderDb();
+});
+function commanderReport(commanderNames) {
+  const cmd = new Set(commanderNames.map(n => n.toLowerCase()));
+  const total = deck.reduce((t, d) => t + d.entry.qty, 0);
+  const commanders = deck.filter(d => cmd.has(d.card.name.toLowerCase()) || d.entry.section === 'commander');
+  const ci = new Set(commanders.flatMap(d => d.card.color_identity || []));
+  const issues = [];
+  if (total !== 100) issues.push(`${total} cards instead of 100.`);
+  const basic = d => /\bBasic\b/.test(d.card.faces[0].type_line) || /any number of cards named/i.test(d.card.faces[0].oracle_text);
+  const dup = deck.filter(d => d.entry.qty > 1 && !basic(d)).map(d => `${d.entry.qty}× ${d.card.name}`);
+  if (dup.length) issues.push(`More than one copy (singleton): ${dup.join(', ')}.`);
+  if (commanders.length) {
+    const off = deck.filter(d => (d.card.color_identity || []).some(c => !ci.has(c))).map(d => d.card.name);
+    if (off.length) issues.push(`Outside the commander’s colors: ${off.join(', ')}.`);
+  } else issues.push('No commander found in the list.');
+  const banned = deck.filter(d => d.card.commander === 'banned').map(d => d.card.name);
+  if (banned.length) issues.push(`Banned in Commander: ${banned.join(', ')}.`);
+  const nl = deck.filter(d => d.card.commander === 'not_legal').map(d => d.card.name);
+  if (nl.length) issues.push(`Not legal in Commander: ${nl.join(', ')}.`);
+  return { issues, summary: issues.length ? `Loaded ${total} cards. Some things to fix:` : `Loaded ${total} cards. Looks Commander-legal (100 cards, singleton, in color identity, nothing banned).` };
+}
+renderDb();
+
+// ----- rules judge -----
+let jgCards = LS.get('judge-cards', []);          // [{ name, card }]
+let jgHist = LS.get('judge-chat', []);            // [{ role, text, shown, sources }]
+let jgSig = LS.get('judge-sig', '');
+function renderJgCards() {
+  $('#jgCards').innerHTML = jgCards.length ? jgCards.map((c, i) => `<span class="chip" title="${esc(c.card.faces.map(f => f.oracle_text).join(' // '))}">${esc(c.name)}<button data-rm="${i}" aria-label="Remove">×</button></span>`).join('')
+    : '<span class="hint small">No cards added yet.</span>';
+  LS.set('judge-cards', jgCards);
+}
+function renderJg(thinking = false) {
+  $('#jgLog').innerHTML = jgHist.map((m, i) => msgHTML(m, i, 'judge')).join('') + (thinking ? '<div class="msg ai think">The judge is thinking…</div>' : '');
+  $('#jgLog').scrollTop = $('#jgLog').scrollHeight;
+}
+async function jgAddName(name) {
+  const c = await fuzzyCard(name);
+  if (!c) throw new Error(`No card called “${name}”.`);
+  if (!jgCards.some(x => x.card.id === c.id)) jgCards.push({ name: c.name, card: c });
+  renderJgCards(); return c.name;
+}
+let jgAc;
+$('#jgAdd').addEventListener('input', e => {
+  clearTimeout(jgAc); const q = e.target.value.trim(); if (q.length < 2) return;
+  jgAc = setTimeout(async () => { try { $('#jgNames').innerHTML = (await autocomplete(q)).map(n => `<option value="${esc(n)}">`).join(''); } catch { /* offline */ } }, 250);
+});
+async function jgAddFromInput() { const v = $('#jgAdd').value.trim(); if (!v) return; try { await jgAddName(v); $('#jgAdd').value = ''; } catch (e) { alert(e.message); } }
+$('#jgAddBtn').addEventListener('click', jgAddFromInput);
+$('#jgAdd').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); jgAddFromInput(); } });
+$('#jgCards').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; jgCards.splice(+b.dataset.rm, 1); renderJgCards(); });
+$('#jgCam').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  jgHist.push({ role: 'assistant', text: '📷 Reading the cards in your photo…' }); renderJg();
+  try {
+    const img = await downscale(await readFileAsDataURL(f), 1600, 'image/jpeg', 0.9);
+    const ctx = await chatCtx();
+    const r = await chat({ messages: [{ role: 'user', images: [img], text: 'List the exact English names of every Magic: The Gathering card visible in this photo (read the title of each card; include tokens or emblems only if clearly visible). Answer only with JSON: {"cards": ["Name", ...]}' }], json: true, thinking: 'low' }, ctx);
+    const names = (JSON.parse(r.text.replace(/^```(json)?|```$/g, '')).cards || []).slice(0, 12);
+    const got = [], miss = [];
+    for (const n of names) { try { got.push(await jgAddName(n)); } catch { miss.push(n); } }
+    jgHist[jgHist.length - 1] = { role: 'assistant', text: got.length ? `📷 Added: ${got.join(', ')}.${miss.length ? ` Couldn’t find: ${miss.join(', ')}.` : ''}` : '📷 I couldn’t read any card names in that photo. Try closer, with the titles in focus.' };
+  } catch (err) { jgHist[jgHist.length - 1] = { role: 'assistant', text: `⚠️ Scan failed: ${err.message}` }; }
+  LS.set('judge-chat', jgHist.slice(-40)); renderJg();
+});
+async function judgeContext() {
+  const parts = [];
+  for (const { card } of jgCards) {
+    const faces = card.faces.map(f => `${f.name} ${f.mana_cost || ''}\nType: ${f.type_line}\nOracle text: ${f.oracle_text || '(none)'}` +
+      (f.power != null ? `\nP/T: ${f.power}/${f.toughness}` : '') + (f.loyalty != null ? `\nLoyalty: ${f.loyalty}` : '')).join('\n// ');
+    const rul = await cardRulings(card);
+    parts.push(`### ${card.name}\n${faces}` + (rul.length ? `\nOfficial rulings:\n${rul.slice(0, 25).map(r => `- (${r.date}) ${r.text}`).join('\n')}` : '\nOfficial rulings: none'));
+  }
+  return parts.join('\n\n');
+}
+let jgBusy = false;
+async function jgSend() {
+  const q = $('#jgInput').value.trim(); if (!q || jgBusy) return;
+  jgBusy = true; $('#jgSend').disabled = true; $('#jgInput').value = '';
+  const sig = jgCards.map(c => c.card.id).join(',');
+  let sent = q;
+  if (sig && sig !== jgSig) sent = `CARDS INVOLVED (exact Oracle text and official rulings):\n${await judgeContext()}\n\nSITUATION / QUESTION:\n${q}`;
+  else if (!jgHist.some(m => m.role === 'user')) sent = `No specific cards were added.\n\nSITUATION / QUESTION:\n${q}`;
+  jgHist.push({ role: 'user', text: sent, shown: q }); renderJg(true);
+  let answer = '';
+  try {
+    const ctx = await chatCtx();
+    const r = await chat({ system: JUDGE_SYSTEM, messages: jgHist.map(m => ({ role: m.role, text: m.text })), search: $('#jgSearch').checked && ctx.provider === 'gemini', thinking: 'medium' }, ctx);
+    answer = r.text; jgHist.push({ role: 'assistant', text: r.text, sources: r.sources }); jgSig = sig; LS.set('judge-sig', jgSig);
+  } catch (e) { jgHist.push({ role: 'assistant', text: `⚠️ ${e.message}` }); }
+  finally { LS.set('judge-chat', jgHist.slice(-40)); renderJg(); jgBusy = false; $('#jgSend').disabled = false; }
+  if (answer && ($('#jgSpeak').checked || $('#jgHands').checked)) {
+    await speak(answer).catch(() => {});
+    if ($('#jgHands').checked) jgListen(true);
+  }
+}
+$('#jgSend').addEventListener('click', jgSend);
+$('#jgNew').addEventListener('click', () => { jgHist = []; jgSig = ''; LS.set('judge-chat', jgHist); LS.set('judge-sig', ''); stopSpeaking(); renderJg(); });
+$('#jgLog').addEventListener('click', e => { const b = e.target.closest('[data-say]'); if (b) speak(jgHist[+b.dataset.say].text).catch(err => alert(err.message)); });
+$('#jgSpeak').checked = !!settings.judgeSpeak; $('#jgHands').checked = !!settings.judgeHands;
+$('#jgSpeak').addEventListener('change', e => { settings.judgeSpeak = e.target.checked; saveSettings(); if (!e.target.checked) stopSpeaking(); });
+$('#jgHands').addEventListener('change', e => { settings.judgeHands = e.target.checked; saveSettings(); });
+
+// ----- voice -----
+async function voiceInto(input, btn, send) {
+  if (!canListen()) { alert('Voice input isn’t available here. In a browser, use Chrome; or use the Android app.'); return false; }
+  btn.classList.add('mic-on');
+  try {
+    const t = await listen({ onPartial: p => { input.value = p; } });
+    if (t) { input.value = t; await send(); return true; }
+    return false;
+  } catch (e) { alert(e.message); return false; }
+  finally { btn.classList.remove('mic-on'); }
+}
+async function jgListen(auto = false) {
+  const ok = await voiceInto($('#jgInput'), $('#jgMic'), jgSend);
+  if (!ok && auto) { /* silence ends hands-free mode for this round */ }
+}
+$('#jgMic').addEventListener('click', () => jgListen(false));
+$('#dbMic').addEventListener('click', () => voiceInto($('#dbInput'), $('#dbMic'), dbSend));
+renderJgCards(); renderJg();
 
 // ---------- projects ----------
 // The working project lives in the usual places; saving copies it into one record

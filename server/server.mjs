@@ -17,8 +17,8 @@ const MPC_SERVER = (process.env.MPC_SERVER || '').replace(/\/+$/, ''); // an MPC
 const IMG_HOSTS = /^(cards\.scryfall\.io|svgs\.scryfall\.io|drive\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 const MAX_BODY = 25 * 1024 * 1024;
 const RATE = +process.env.RATE_PER_MIN || 30;            // image requests per minute per IP
-const VERSION = '1.3.0';
-const MODEL_OK = /^gemini-[a-z0-9.\-]*(image|nano-banana)[a-z0-9.\-]*$/;
+const VERSION = '1.4.0';
+const MODEL_OK = /^gemini-[a-z0-9.\-]+$/;   // image models for art, text models for the AI chat and judge
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.gz': 'application/gzip', '.css': 'text/css', '.svg': 'image/svg+xml',
@@ -150,7 +150,7 @@ const server = http.createServer(async (req, res) => {
       if (model && !MODEL_OK.test(model)) return json(res, 400, { error: { message: `Model not allowed: ${model}` } });
       return forward(req, res, `https://generativelanguage.googleapis.com/v1beta/${gb[1]}`, KEY, 'Gemini', { googleKey: true });
     }
-    const oa = pathname.match(/^\/api\/openai\/(images\/(?:generations|edits))$/);
+    const oa = pathname.match(/^\/api\/openai\/(images\/(?:generations|edits)|chat\/completions)$/);
     if (oa && req.method === 'POST') return forward(req, res, `https://api.openai.com/v1/${oa[1]}`, OPENAI_KEY, 'OpenAI');
     const or = pathname.match(/^\/api\/openrouter\/(images|images\/models|models|chat\/completions)$/);
     if (or && (req.method === 'POST' || req.method === 'GET')) {
