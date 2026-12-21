@@ -445,3 +445,9 @@ body:not([data-mode=create]) #conn { display: none; }
   #conn { width: 14px; height: 14px; max-width: 14px; padding: 0; font-size: 0; border-radius: 7px; flex: none; }
   .top { gap: 8px; }
 }
+.art-lib { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+.art-lib p { margin: 0; }
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 6px; }
+.lib-grid figure { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.lib-grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--panel); }
+.lib-grid figcaption { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

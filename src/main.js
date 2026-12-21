@@ -154,6 +154,7 @@ const artFileName = (name, face, kind) => `${safeName(name || 'card')}${face ? '
 const artFolder = () => `Art/${safeName(projCur?.name || 'Unsaved project')}`;
 async function addArtVersion(key, img, { name = '', face = 0, kind = 'generated', autosave = true } = {}) {
   const rec = (await store.get(key)) || { versions: [], cur: 0 };
+  if (name) rec.name = name;
   if (!rec.original) rec.original = rec.versions[0] || img;   // the first art this card ever had
   if (!rec.originalAt) rec.originalAt = Date.now();
   rec.versions.push(img); if (rec.versions.length > 4) rec.versions.shift();
@@ -1634,7 +1635,7 @@ let gridToken = 0;
 async function renderGrid() {
   const grid = $('#grid');
   const token = ++gridToken;
-  if (!deck.length) { grid.innerHTML = '<p class="hint">Check a decklist on the Deck tab first.</p>'; updateArtStatus(); return; }
+  if (!deck.length) { grid.innerHTML = '<p class="hint">Looking for saved art…</p>'; updateArtStatus(); renderArtLibrary().catch(e => { grid.innerHTML = '<p class="hint">Check a decklist on the Deck tab first.</p>'; LOG.log('warn', 'app', 'Art library: ' + e.message); }); return; }
   grid.innerHTML = deck.map((d, i) => `<div class="tile" data-i="${i}">
     <img alt="${esc(d.card.name)}" />
     <div class="state"><div class="spin"></div></div>
@@ -3192,6 +3193,60 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
   showBack();
 })();
 
+// ---------- art library: every card that has art stored, whether or not it's in the deck list ----------
+async function artNameMap() {
+  const map = {};
+  for (const k of ['scryfall-cache-v3', 'scryfall-cache-v2', 'scryfall-cache-v1']) {
+    try { for (const c of Object.values(JSON.parse(localStorage.getItem(k) || '{}'))) if (c?.name) map[c.oracle_id || c.id] = c.name; } catch { /* ignore */ }
+  }
+  for (const d of deck) map[d.card.oracle_id || d.card.id] = d.card.name;
+  try {   // saved projects remember their cards too
+    for (const k of (await store.keys()).filter(k => String(k).startsWith('project:'))) {
+      const p = await store.get(k); const dk = p?.ls?.['deck-v1'];
+      const list = typeof dk === 'string' ? JSON.parse(dk) : dk;
+      for (const d of list || []) if (d?.card?.name) map[d.card.oracle_id || d.card.id] = d.card.name;
+    }
+  } catch { /* ignore */ }
+  return map;
+}
+async function artLibrary() {
+  const names = await artNameMap();
+  const out = [];
+  for (const k of (await store.keys()).filter(k => String(k).startsWith('art:'))) {
+    const rec = await store.get(k); if (!rec?.versions?.length) continue;
+    const [, oid, fi] = String(k).split(':');
+    out.push({ key: k, oid, fi: +fi || 0, name: rec.name || names[oid] || null, rec });
+  }
+  return out;
+}
+async function renderArtLibrary() {
+  const grid = $('#grid');
+  const lib = await artLibrary();
+  if (deck.length) return;
+  if (!lib.length) { grid.innerHTML = '<p class="hint">No cards yet. Check a decklist on the Deck tab first.</p>'; return; }
+  const cards = new Map(); for (const a of lib) if (!cards.has(a.oid)) cards.set(a.oid, a);
+  const named = [...cards.values()].filter(a => a.name);
+  const imgs = lib.reduce((t, a) => t + a.rec.versions.length + (a.rec.original && !a.rec.versions.includes(a.rec.original) ? 1 : 0), 0);
+  grid.innerHTML = `<div class="art-lib">
+    <p><strong>Your deck list is empty, but your art is still saved.</strong> ${cards.size} card${cards.size === 1 ? '' : 's'} (${imgs} image${imgs === 1 ? '' : 's'}, no text) are stored in the app.</p>
+    <p class="hint small">Art is matched to the card itself, so it comes back as soon as the card is in a deck list again.</p>
+    <div class="row tight">
+      ${named.length ? `<button class="btn primary" id="libRestore">Put ${named.length} card${named.length === 1 ? '' : 's'} back in the list</button>` : ''}
+      <button class="btn" id="libSave">Save all ${imgs} images</button>
+    </div>
+    <div class="lib-grid">${[...cards.values()].slice(0, 60).map(a => `<figure><img src="${a.rec.versions[a.rec.cur ?? a.rec.versions.length - 1]}" alt="" loading="lazy"><figcaption>${esc(a.name || 'Unknown card')}</figcaption></figure>`).join('')}</div>
+    ${cards.size > 60 ? `<p class="hint small">…and ${cards.size - 60} more.</p>` : ''}
+  </div>`;
+  $('#libSave').addEventListener('click', () => saveAllArt('all'));
+  $('#libRestore')?.addEventListener('click', async () => {
+    const t = $('#deckText');
+    t.value = [...new Set(named.map(a => a.name))].map(n => `1 ${n}`).join('\n') + '\n';
+    LS.set('deckText', t.value);
+    $('#artStatus').textContent = 'Looking the cards up again…';
+    await checkDeck(); showTab('art'); renderGrid();
+  });
+}
+
 // ---------- viewer: save the art itself, restore the first version ----------
 async function refreshRestore() {
   const d = deck[viewer.i]; if (!d) return;
@@ -3216,26 +3271,41 @@ $('#vSaveArt').addEventListener('click', async () => {
   const r = await saveFiles([{ name: artFileName(d.card.name, viewer.fi, 'art'), blob }], { sub: artFolder(), title: `${d.card.name} art` });
   vMsg(`Saved to ${r.where}.`);
 });
-$('#artSaveAll').addEventListener('click', async () => {
+async function saveAllArt(scope) {
   const b = $('#artSaveAll'); b.disabled = true; const st = $('#artStatus');
   try {
     const { default: JSZip } = await import('jszip');
-    const zip = new JSZip(); let n = 0;
-    for (const d of deck) for (let fi = 0; fi < d.card.faces.length; fi++) {
-      const rec = await store.get(artKey(d.card, fi)); if (!rec?.versions?.length) continue;
-      const base = `${safeName(d.card.name)}${fi ? ' (back)' : ''}`;
+    const zip = new JSZip(); let n = 0; const used = new Set();
+    const items = scope === 'deck'
+      ? deck.flatMap(d => d.card.faces.map((_, fi) => ({ key: artKey(d.card, fi), name: d.card.name, fi })))
+      : (await artLibrary()).map(a => ({ key: a.key, name: a.name || `Unknown card ${a.oid.slice(0, 8)}`, fi: a.fi }));
+    for (const it of items) {
+      const rec = await store.get(it.key); if (!rec?.versions?.length) continue;
+      let base = `${safeName(it.name)}${it.fi ? ' (back)' : ''}`; while (used.has(base)) base += '+'; used.add(base);
       const add = (url, label) => { zip.file(`${base} - ${label}.jpg`, url.split(',')[1], { base64: true }); n++; };
       if (rec.original && !rec.versions.includes(rec.original)) add(rec.original, 'original');
       rec.versions.forEach((v, k) => add(v, v === rec.original ? 'original' : k === rec.cur ? 'current' : `version ${k + 1}`));
       st.textContent = `Collecting art… ${n} images`;
     }
-    if (!n) { st.textContent = 'No art yet.'; return; }
+    if (!n) { st.textContent = 'No art saved yet.'; return; }
     const blob = await zip.generateAsync({ type: 'blob' });
-    const r = await saveBlob(blob, `${fileBase()}-art.zip`);
+    const r = await saveBlob(blob, `${scope === 'deck' ? fileBase() : 'azorize-all'}-art.zip`);
     st.textContent = `Saved ${n} images (no text) to ${r.where}.`;
-    LOG.log('info', 'files', `Saved all art: ${n} images to ${r.where}`);
+    LOG.log('info', 'files', `Saved ${scope === 'deck' ? 'deck' : 'all stored'} art: ${n} images to ${r.where}`);
   } catch (e) { st.textContent = 'Could not save: ' + e.message; LOG.log('error', 'files', 'Save all art failed: ' + e.message); }
   finally { b.disabled = false; }
+}
+$('#artSaveAll').addEventListener('click', async () => {
+  if (!deck.length) return saveAllArt('all');
+  const lib = await artLibrary();
+  const inDeck = new Set(deck.flatMap(d => d.card.faces.map((_, fi) => artKey(d.card, fi))));
+  const extra = new Set(lib.filter(a => !inDeck.has(a.key)).map(a => a.oid)).size;
+  if (!extra) return saveAllArt('deck');
+  const v = await sheet('Save art (no text)', `You also have art saved for ${extra} card${extra === 1 ? '' : 's'} that aren’t in this deck.`, [
+    { label: 'Just this deck', value: 'deck', cls: 'primary' },
+    { label: `Everything saved in the app (${new Set(lib.map(a => a.oid)).size} cards)`, value: 'all' },
+  ]);
+  if (v) saveAllArt(v);
 });
 
 // ---------- deleting art and removing cards (Art section) ----------

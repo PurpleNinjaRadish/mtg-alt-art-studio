@@ -38,6 +38,7 @@ Combos need the Android app or the Docker server (route `/api/spellbook/find-my-
 Generated art is stored **without text** (the frame and text are drawn on top when a card is shown or printed). Inside the app it lives in the app's private storage: up to 4 versions per card face, plus the **first art the card ever had**, which is kept even after more rerolls or edits.
 
 - **Automatic files** (Settings → Export & files, on by default): every new image is also saved as a JPG, named like `Sol Ring - reroll 2026-12-21 14-05-12.jpg`. Android: *Documents › Azorize › Art › <project name>*. Web: the folder you pick (Chrome or Edge on a computer).
+- If the deck list is empty, the **Art** page shows the art still stored in the app, with **Put the cards back in the list** and **Save all images**. Clearing the list or starting a new project never deletes art; only deleting art does.
 - In the card viewer: **Restore original** and **Save art (no text)**. In Art: **Save all art (no text)** makes one ZIP with every version and the original.
 
 ### Console and bug reports
