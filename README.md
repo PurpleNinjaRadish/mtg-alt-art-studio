@@ -27,6 +27,12 @@ Works for Commander, Brawl, Historic Brawl, Oathbreaker, Standard, Pioneer, Mode
 
 Combos need the Android app or the Docker server (route `/api/spellbook/find-my-combos`); browsers on their own can’t reach Commander Spellbook.
 
+### Projects, clearing and printing converted cards
+
+- A project saves the deck, art, card images, converted cards, style, frames, **the AI builder chat and the deck analysis** (format, role fixes, combos, the AI review and its options). After **Save**, choose *Keep working on it* or *Start a new project*, which clears every page.
+- Every page has a **Clear this page** button (trash icon in the header): AI builder chat, deck list, analysis, art, style, frame, single card, convert, print options, collection, judge chat and console. Each one says what it clears and asks first.
+- **Print → Cards from** picks the *Deck list*, *Converted cards* (each card's processed image, or the upscaled scan) or both. Exports are named after the project.
+
 ### Console and bug reports
 
 The **Console** (terminal icon next to the gear) shows what the app did recently: every AI request and what came back (text, image size, tokens, finish reason, errors), other network calls, retries and app errors. A red badge counts new errors. **Copy bug report** copies a report with the app build, settings summary and log; **Save as file** saves it. API keys, tokens and image data are removed before anything is logged.

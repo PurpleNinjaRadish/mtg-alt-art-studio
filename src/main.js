@@ -201,6 +201,7 @@ const MODES = {
   collection: { label: 'Collection', sections: [['collection', 'Collection']] },
   judge: { label: 'Judge', sections: [['ai-judge', 'Rules judge']] },
 };
+const PAGE_CLEAR_KEYS = new Set(['ai-deck', 'deck', 'analysis', 'art', 'style', 'frame', 'maker', 'convert', 'print', 'collection', 'ai-judge', 'console']);
 const SECTION_MODE = {};
 for (const [m, d] of Object.entries(MODES)) for (const [k] of d.sections) SECTION_MODE[k] = m;
 let aiSub = 'deck';
@@ -216,6 +217,7 @@ function updateChrome(key) {
   document.body.dataset.mode = mode || (key === 'settings' || key === 'console' ? 'settings' : 'home');
   $('#modeHeader').hidden = home; $('#modeBar').hidden = home || key === 'settings' || key === 'console';
   $('#hdrMode').textContent = mode ? MODES[mode].label : key === 'settings' ? 'Settings' : key === 'console' ? 'Console' : '';
+  $('#clearPage').hidden = !PAGE_CLEAR_KEYS.has(key);
   try { $('#hdrProject').textContent = projCur?.name || 'Untitled'; } catch { /* projects not set up yet */ }
   const secs = mode ? MODES[mode].sections : [];
   $('#modePills').hidden = secs.length < 2;
@@ -244,7 +246,7 @@ function showTab(t, { fromBack = false } = {}) {
   const sec = t.startsWith('ai-') ? 'ai' : t;
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + sec));
   updateChrome(t);
-  try { if (t === 'home') renderHome(); if (t === 'maker') mkLater(); if (t === 'analysis') renderAnalysis(); if (t === 'console') { LOG.markSeen(); renderConsole(); } } catch (e) { if (t === 'analysis') console.error(e); }
+  try { if (t === 'print') renderPrintUI(); if (t === 'home') renderHome(); if (t === 'maker') mkLater(); if (t === 'analysis') renderAnalysis(); if (t === 'console') { LOG.markSeen(); renderConsole(); } } catch (e) { if (t === 'analysis') console.error(e); }
   if (t === 'art') renderGrid();
   if (t === 'frame') initFramePreview();
   if (t === 'convert') { renderCvList(); refreshExportUI(); }
@@ -2088,7 +2090,7 @@ $('#fSave').addEventListener('click', () => {
 });
 $('#fExport').addEventListener('click', async () => {
   const data = { app: 'mtg-alt-art-studio', kind: 'frame-presets', current: frame, presets: userPresets };
-  await saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'alt-art-frames.json');
+  await saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'azorize-frames.json');
 });
 $('#fImport').addEventListener('change', async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
@@ -2216,9 +2218,11 @@ function renderPrintUI() {
   $('#pBackMode').value = P.duplex === false ? 'none' : P.backMode;
   const L = printLayout(P), pg = pageSize(P);
   $('#pPreview').innerHTML = previewSVG(P);
-  const n = deck.filter(d => (P.which === 'dfc' ? d.card.dfc : P.which === 'single' ? !d.card.dfc : true)).reduce((t, d) => t + (P.proxyMode === 'missing' ? needOf(d) : d.entry.qty), 0);
+  const nDeck = (P.source || 'deck') === 'convert' ? 0 : deck.filter(d => (P.which === 'dfc' ? d.card.dfc : P.which === 'single' ? !d.card.dfc : true)).reduce((t, d) => t + (P.proxyMode === 'missing' ? needOf(d) : d.entry.qty), 0);
+  const nCv = (P.source || 'deck') === 'deck' || P.which === 'dfc' ? 0 : cvPrintItems().length;
+  const n = nDeck + nCv;
   $('#pSummary').textContent = `${(PAGES_LABEL[P.page] || 'Custom')} ${P.orientation}, ${Math.round(pg.w)}×${Math.round(pg.h)} mm · ${L.cols}×${L.rows} = ${L.per} cards per page` +
-    (P.bleed ? ` · ${P.bleed} mm bleed` : '') + (P.gap ? ` · ${P.gap} mm gaps` : '') + (n ? ` · your deck: ${n} cards on ${Math.ceil(n / L.per)} page(s)` : '');
+    (P.bleed ? ` · ${P.bleed} mm bleed` : '') + (P.gap ? ` · ${P.gap} mm gaps` : '') + (n ? ` · ${nDeck && nCv ? `${nDeck} deck + ${nCv} converted = ` : nCv ? 'converted: ' : 'your deck: '}${n} cards on ${Math.ceil(n / L.per)} page(s)` : (P.source === 'convert' ? ' · no converted cards yet' : ''));
 }
 const PAGES_LABEL = { letter: 'US Letter', a4: 'A4', legal: 'US Legal', tabloid: 'Tabloid', a3: 'A3', custom: 'Custom' };
 function printChanged() { settings.print = { ...P }; saveSettings(); renderPrintUI(); if ($('#koBox')?.open) koLater(); }
@@ -2240,7 +2244,7 @@ $('#pDelete').addEventListener('click', () => {
 });
 $('#pExport').addEventListener('click', async () => {
   const data = { app: 'mtg-alt-art-studio', kind: 'print-presets', current: P, presets: userPrintPresets };
-  await saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'alt-art-print-presets.json');
+  await saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'azorize-print-presets.json');
 });
 $('#pImport').addEventListener('change', async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
@@ -2312,28 +2316,41 @@ $('#koCanvas').addEventListener('click', async e => {
 // every printed copy of every card: [{ d, front, back }] (images at 300 DPI, no bleed)
 // Copies of a card with several art versions use each version before repeating one,
 // unless "selected art only" is on. Double-faced cards can have their faces swapped.
+// Converted cards as print items: their finished image (or the upscaled scan) prints as-is.
+function cvPrintItems() {
+  return cv.filter(e => e.result || e.img).filter(e => {
+    if (P.proxyMode !== 'missing' || !e.card || !coll.sources.length) return true;
+    return collOwned(e.card) < 1;
+  }).map(e => {
+    const name = e.card?.name || e.name || 'Converted card';
+    return { key: 'cv:' + e.id, entry: { qty: 1, name }, card: { name, faces: [{ name: e.card?.faces?.[0]?.name || name }], dfc: false, custom: true }, cvImg: e.result || e.img, converted: true };
+  });
+}
 async function deckSlots(st, limit = 0, forPdf = false) {
   const imgs = new Map();
   const wantBack = P.duplex !== false;
   const cardBack = wantBack && P.backMode === 'all' ? await renderBackURL() : null;
   const which = P.which || 'all';
   const slots = [];
-  for (const d of deck) {
+  const src = P.source || 'deck';
+  if (src !== 'convert') for (const d of deck) {
     if (which === 'dfc' && !d.card.dfc) continue;
     if (which === 'single' && d.card.dfc) continue;
     const copies = P.proxyMode === 'missing' ? needOf(d) : d.entry.qty;
     for (let n = 0; n < copies; n++) slots.push({ d, n });
   }
+  if (src !== 'deck' && which !== 'dfc') for (const d of cvPrintItems()) slots.push({ d, n: 0 });
   const use = limit ? slots.slice(0, limit) : slots;
   const face = async (d, fi, n, k, isBack = false) => {
     let version = null;
-    if (P.varyArt !== false && !usesImage(d, fi)) {
+    if (P.varyArt !== false && !d.cvImg && !usesImage(d, fi)) {
       const rec = await store.get(artKey(d.card, fi));
       const cnt = rec?.versions?.length || 0;
       if (cnt > 1) version = ((rec.cur ?? cnt - 1) + n) % cnt;
     }
     const ko = forPdf && P.koOn && (!isBack || P.koBacks);
     const id = `${d.key}|${fi}|${version}|${ko}`;
+    if (!imgs.has(id) && d.cvImg) { st.textContent = `Adding ${k} of ${use.length}: ${d.card.name}`; imgs.set(id, ko ? (await knockoutURL(d.cvImg, koOpts(), { type: 'image/png' })).url : d.cvImg); }
     if (!imgs.has(id)) { st.textContent = `Rendering ${k} of ${use.length}: ${d.card.name}`; imgs.set(id, await koFace(d, fi, { type: 'image/png', version }, ko)); }
     return imgs.get(id);
   };
@@ -2348,9 +2365,16 @@ async function deckSlots(st, limit = 0, forPdf = false) {
   }
   return out;
 }
+const fileBase = () => (projCur?.name ? safeName(projCur.name).replace(/\s+/g, '-').toLowerCase() : 'azorize');
+function printEmpty(st) {
+  const src = P.source || 'deck';
+  if ((src === 'deck' && deck.length) || (src === 'convert' && cv.length) || (src === 'both' && (deck.length || cv.length))) return false;
+  st.textContent = src === 'convert' ? 'No converted cards yet. Split a PDF or images in Convert first.' : 'Check a decklist first (or choose “Converted cards” under Cards from).';
+  st.className = 'status err'; return true;
+}
 async function makePdf(limit) {
   const st = $('#printStatus');
-  if (!deck.length) { st.textContent = 'Check a decklist first.'; st.className = 'status err'; return; }
+  if (printEmpty(st)) return;
   st.className = 'status';
   $('#buildPdf').disabled = $('#testPdf').disabled = true;
   try {
@@ -2379,7 +2403,7 @@ async function makePdf(limit) {
     await new Promise(r => setTimeout(r, 30));
     const { doc, sheets } = buildPdf(out, P, { onProgress: m => (st.textContent = m) });
     const blob = doc.output('blob');
-    const saved = await saveBlob(blob, limit ? 'alt-art-test-sheet.pdf' : 'alt-art-deck.pdf');
+    const saved = await saveBlob(blob, `${fileBase()}-${limit ? 'test-sheet' : 'cards'}.pdf`);
     refreshExportUI();
     const hasBacks = out.some(o => o.back);
     st.textContent = `Saved to ${saved.where}. PDF: ${out.length} cards on ${sheets} sheet(s)${hasBacks ? ' with back pages' : ''}. Print at 100% / Actual size${hasBacks ? `, two-sided, flip on ${P.flip === 'short' ? 'short' : 'long'} edge` : ''}.` +
@@ -2400,7 +2424,7 @@ const fileSafe = t => String(t).replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' 
 // Card images with bleed, one per card (and back), named “Card Name (Artist).png”.
 async function exportBleedZip() {
   const st = $('#printStatus'); st.className = 'status';
-  if (!deck.length) { st.textContent = 'Check a decklist first.'; st.className = 'status err'; return; }
+  if (printEmpty(st)) return;
   try {
     const raw = await deckSlots(st);
     const { default: JSZip } = await import('jszip');
@@ -2417,7 +2441,7 @@ async function exportBleedZip() {
     }
     if (raw[0]?.cardBack) zip.file('card back.png', await dataToBlob(await addBleed(raw[0].cardBack, P, { type: 'image/png' })));
     const blob = await zip.generateAsync({ type: 'blob' });
-    const saved = await saveBlob(blob, 'alt-art-cards-bleed.zip'); refreshExportUI();
+    const saved = await saveBlob(blob, `${fileBase()}-bleed.zip`); refreshExportUI();
     st.textContent = `Saved ${names.size} card image(s)${P.bleed ? ` with ${P.bleed} mm bleed` : ' (no bleed — set one in Advanced)'} to ${saved.where}.`;
   } catch (e) { st.textContent = 'Export failed: ' + e.message; st.className = 'status err'; }
 }
@@ -2426,7 +2450,7 @@ async function exportBleedZip() {
 // the image id, so it uploads these files to MakePlayingCards without any Google Drive.
 async function exportMpcOrder() {
   const st = $('#printStatus'); st.className = 'status';
-  if (!deck.length) { st.textContent = 'Check a decklist first.'; st.className = 'status err'; return; }
+  if (printEmpty(st)) return;
   try {
     const raw = await deckSlots(st);
     if (raw.length > 612) { st.textContent = 'MakePlayingCards orders hold at most 612 cards.'; st.className = 'status err'; return; }
@@ -2455,7 +2479,7 @@ async function exportMpcOrder() {
     zip.file('order.xml', xml);
     zip.file('READ ME.txt', `MPC Autofill order made by Azorize\n\n1. Unzip this folder.\n2. Put the MPC Autofill desktop tool (autofill.exe / autofill) in this folder.\n3. Run it and pick order.xml. It uploads the images in "cards" to MakePlayingCards and fills your project.\n\nCards: ${raw.length}. Images include a 1/8 inch bleed. Every card is marked as a playtest proxy, not for sale.\n`);
     const blob = await zip.generateAsync({ type: 'blob' });
-    const saved = await saveBlob(blob, 'alt-art-mpc-order.zip'); refreshExportUI();
+    const saved = await saveBlob(blob, `${fileBase()}-mpc-order.zip`); refreshExportUI();
     st.textContent = `Saved an MPC Autofill order (${raw.length} cards, ${files.size} images) to ${saved.where}.`;
   } catch (e) { st.textContent = 'Export failed: ' + e.message; st.className = 'status err'; }
 }
@@ -2984,7 +3008,7 @@ renderJgCards(); renderJg();
 // ---------- projects ----------
 // The working project lives in the usual places; saving copies it into one record
 // ("project:<id>") that can be opened again later or exported as a file.
-const PROJ_LS = ['deck-v1', 'deckText', 'extras', 'frame-v1', 'frame-card-v1', 'maker-v1'];
+const PROJ_LS = ['deck-v1', 'deckText', 'extras', 'frame-v1', 'frame-card-v1', 'maker-v1', 'ai-deck-chat', 'an-format', 'an-roles', 'an-combos', 'an-review', 'an-ai-opts'];
 const isProjKey = k => typeof k === 'string' && (k.startsWith('art:') || k.startsWith('print:') || k === 'cv-session' || k === 'styleRef' || k === 'maker-art');
 let projCur = LS.get('project-cur', null);            // { id, name } of the open project
 let projIndex = LS.get('projects-index', []);         // [{ id, name, savedAt, cards }]
@@ -3045,8 +3069,23 @@ function renderProjects() {
       </div>
     </div>`).join('') : '<p class="hint">No saved projects yet. Use Save on the Deck tab.</p>';
 }
-$('#projSave').addEventListener('click', () => saveProject(false));
-$('#projSaveAs').addEventListener('click', () => saveProject(true));
+async function saveThenAsk(asNew) {
+  if (!(await saveProject(asNew))) return;
+  const v = await sheet(`Saved “${projCur.name}”`, 'Your deck, art, converted cards, AI builder chat and analysis are saved in this project.', [
+    { label: 'Keep working on it', value: 'keep', cls: 'primary' },
+    { label: 'Start a new project (clear every page)', value: 'fresh' },
+  ]);
+  if (v === 'fresh') await startFresh();
+}
+async function startFresh() {
+  await clearWorking({ keepFrame: true });
+  settings.stylePrompt = ''; saveSettings();
+  projCur = null; LS.set('project-cur', null);
+  LOG.log('info', 'app', 'Started a new project');
+  location.reload();
+}
+$('#projSave').addEventListener('click', () => saveThenAsk(false));
+$('#projSaveAs').addEventListener('click', () => saveThenAsk(true));
 $('#projOpen').addEventListener('click', () => { renderProjects(); $('#projStatus').textContent = ''; openModal($('#projDlg')); });
 onTap($('#projX'), () => closeModal($('#projDlg')));
 $('#projList').addEventListener('click', async e => {
@@ -3219,6 +3258,29 @@ $('#artClear').addEventListener('click', async () => {
   if (v === 'art' || v === 'both') await deleteArtFor(deck.map((_, i) => i));
   if (v === 'list' || v === 'both') { $('#deckText').value = ''; LS.set('deckText', ''); deck = []; LS.set('deck-v1', deck); LOG.log('info', 'app', 'Cleared the deck list'); }
   stopFlag = false; renderGrid(); updateArtStatus();
+});
+
+// ---------- Clear this page (trash button in the header) ----------
+// own: the page's button already asks, so don't ask twice
+const PAGE_CLEAR = {
+  'ai-deck': { what: 'the AI builder chat', run: () => { dbHist = []; LS.set('ai-deck-chat', dbHist); renderDb(); } },
+  deck: { what: 'every card from the deck list (art stays saved for the cards)', run: async () => { $('#deckText').value = ''; LS.set('deckText', ''); deck = []; LS.set('deck-v1', deck); $('#deckStatus').textContent = 'Deck list cleared.'; renderGrid(); renderDeckList(); } },
+  analysis: { what: 'the analysis: format choice, role fixes, combos and the AI review', run: () => { for (const k of ['an-format', 'an-roles', 'an-combos', 'an-review']) localStorage.removeItem(k); anFmt = ''; anOverrides = {}; anCombos = null; anComboSig = ''; $('#anSuggest').hidden = true; $('#anHand').innerHTML = ''; renderAnalysis(); showReview(); } },
+  art: { own: true, run: () => $('#artClear').click() },
+  style: { what: 'the style prompt, style reference image and per-card art notes', run: async () => { settings.stylePrompt = ''; saveSettings(); $('#stylePrompt').value = ''; styleRef = null; await store.del('styleRef'); extras = {}; LS.set('extras', extras); showStyle(); } },
+  frame: { what: 'the frame and text settings back to default, including per-card frames', run: () => { cardFrames = {}; LS.set('frame-card-v1', cardFrames); $('#fReset').click(); } },
+  maker: { own: true, run: () => $('#mkClear').click() },
+  convert: { own: true, run: () => $('#cvClear').click() },
+  print: { what: 'the print options back to default (your saved presets stay)', run: () => { P = { ...PRINT_BASE }; printChanged(); } },
+  collection: { what: 'your collection: every imported list and the Google Drive link', run: async () => { coll.sources = []; delete coll.link; await saveColl(); renderCollection(); renderLink(); renderPrintUI(); } },
+  'ai-judge': { what: 'the judge chat and its cards', run: () => $('#jgNew').click() },
+  console: { own: true, run: () => $('#conClear').click() },
+};
+$('#clearPage').addEventListener('click', async () => {
+  const k = curKey(), c = PAGE_CLEAR[k]; if (!c) return;
+  if (!c.own && !confirm(`Clear ${c.what}?\n\nThis can’t be undone. Save the project first if you might want it back.`)) return;
+  await c.run();
+  LOG.log('info', 'app', `Cleared page: ${k}`);
 });
 
 // ---------- console ----------
@@ -3498,6 +3560,9 @@ async function suggestFor(role, a) {
 }
 
 // AI review
+{ const o = LS.get('an-ai-opts', null); if (o) { $('#anBudget').value = o.budget ?? ''; $('#anOwned').checked = o.owned !== false; $('#anGoal').value = o.goal || 'balanced'; } }
+['anBudget', 'anOwned', 'anGoal'].forEach(id => $('#' + id).addEventListener('change', () => LS.set('an-ai-opts', { budget: $('#anBudget').value, owned: $('#anOwned').checked, goal: $('#anGoal').value })));
+showReview();
 $('#anAI').addEventListener('click', async () => {
   const st = window.__an; if (!st) return;
   const b = $('#anAI'); b.disabled = true; b.textContent = 'Reviewing…';
@@ -3514,12 +3579,19 @@ $('#anAI').addEventListener('click', async () => {
     const m = r.text.match(/```swaps\s*([\s\S]*?)```/);
     const swaps = m ? m[1].split('\n').map(l => l.trim()).filter(l => /^[-+]\s*/.test(l)).map(l => ({ add: l[0] === '+', name: l.replace(/^[-+]\s*(\d+x?\s+)?/, '').trim() })) : [];
     const shown = r.text.replace(/```swaps[\s\S]*?```/, '').trim();
-    $('#anAIOut').innerHTML = md(shown) + (swaps.length ? `<div class="deck-found"><strong>${swaps.filter(x => !x.add).length} cuts, ${swaps.filter(x => x.add).length} adds</strong>
-      <div class="row tight"><button class="btn primary" id="anApply">Apply these swaps</button></div></div>` : '');
-    if (swaps.length) $('#anApply').addEventListener('click', () => applySwaps(swaps));
+    LS.set('an-review', { text: shown, swaps, at: Date.now(), applied: false });
+    showReview();
   } catch (e) { $('#anAIOut').innerHTML = `<p class="status err">${esc(e.message)}</p>`; }
   finally { b.disabled = false; b.textContent = 'Review my deck'; }
 });
+function showReview() {
+  const r = LS.get('an-review', null);
+  if (!r) { $('#anAIOut').innerHTML = ''; return; }
+  const cuts = r.swaps.filter(x => !x.add).length, adds = r.swaps.filter(x => x.add).length;
+  $('#anAIOut').innerHTML = `<p class="hint small">Review from ${new Date(r.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</p>` + md(r.text) +
+    (r.swaps.length ? `<div class="deck-found"><strong>${cuts} cuts, ${adds} adds</strong><div class="row tight"><button class="btn primary" id="anApply" ${r.applied ? 'disabled' : ''}>${r.applied ? 'Applied ✓' : 'Apply these swaps'}</button></div></div>` : '');
+  if (r.swaps.length && !r.applied) $('#anApply').addEventListener('click', () => applySwaps(r.swaps));
+}
 async function applySwaps(swaps) {
   const single = AN.FORMATS[anFormat()].copies === 1;
   const inDeck = n => AN.partsOf(deck).all.some(d => d.card.name.toLowerCase() === n.toLowerCase());
@@ -3538,7 +3610,8 @@ async function applySwaps(swaps) {
   LS.set('deckText', t.value);
   $('#anApply').disabled = true; $('#anApply').textContent = 'Applying…';
   await checkDeck(); renderAnalysis();
-  $('#anApply').textContent = 'Applied ✓';
+  const r = LS.get('an-review', null); if (r) { r.applied = true; LS.set('an-review', r); }
+  showReview();
 }
 
 // ---------- start on Home (unless something already opened a section) ----------
