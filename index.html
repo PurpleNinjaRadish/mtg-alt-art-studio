@@ -401,6 +401,7 @@
       <div class="row tight art-tools">
         <button id="artSelect" class="btn ghost">Select cards</button>
         <button id="artClear" class="btn ghost">Clear…</button>
+        <button id="artSaveAll" class="btn ghost">Save all art (no text)</button>
       </div>
       <div id="artSelBar" class="art-selbar" hidden>
         <span id="artSelN">0 selected</span>
@@ -743,6 +744,8 @@
           <label class="lbl">Image type
             <select id="imageType"><option value="png">PNG (best quality)</option><option value="jpg">JPG (smaller files)</option></select></label>
         </div>
+        <label class="check"><input type="checkbox" id="autoSaveArt" checked /> Save every generated image automatically (art only, no text)</label>
+        <p class="hint small" id="autoSaveWhere"></p>
         <div class="row" id="webFolderRow" hidden>
           <button id="pickFolder" class="btn">Choose folder…</button>
           <button id="forgetFolder" class="btn ghost">Use Downloads instead</button>
@@ -821,6 +824,10 @@
           <label class="file btn ghost">Use my own art<input type="file" id="vUpload" accept="image/*" hidden /></label>
           <button id="vFlip" class="btn ghost" hidden>Show other face</button>
           <button id="vPng" class="btn ghost">Save PNG</button>
+        </div>
+        <div class="row">
+          <button id="vSaveArt" class="btn ghost">Save art (no text)</button>
+          <button id="vRestore" class="btn ghost" hidden>Restore original</button>
         </div>
         <details id="vFind" class="pt-sec">
           <summary>Find art for this card</summary>

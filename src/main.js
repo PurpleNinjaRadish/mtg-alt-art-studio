@@ -22,7 +22,7 @@ import { getText, getJson } from './net.js';
 import * as AN from './analysis.js';
 import * as LOG from './log.js';
 import { findCombos } from './combos.js';
-import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName } from './files.js';
+import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName, saveQuiet } from './files.js';
 
 LOG.installErrorLogging();
 LOG.installFetchLogging();
@@ -105,7 +105,7 @@ const LS = {
 const settings = Object.assign({
   apiKey: '', serverBase: '', token: '', provider: 'gemini', openaiKey: '', openrouterKey: '', oaModel: 'gpt-image-2', orModel: '', model: MODELS[0].id, stylePrompt: '', concurrency: 2,
   duplex: true, backMode: 'all', marks: true, gap: 0, offX: 0, offY: 0, includeSide: false,
-  exportMode: '', exportFolder: 'AltArtStudio', cvFormat: 'images', imageType: 'png',
+  exportMode: '', exportFolder: 'Azorize', cvFormat: 'images', imageType: 'png', autoSaveArt: true,
   cvIgnoreFlavor: true, cvIgnoreReminder: true, cvMismatchMode: 'patch',
   patchStyle: {}, patchAutoApply: true, patchReminder: true, patchFlavor: true,
   aiBudget: 10, imageSize: '1K', thinking: 'minimal', useBatch: true, fixRetries: 2,
@@ -147,6 +147,29 @@ async function getArt(key, version = null) {
   if (!rec || !rec.versions?.length) return { url: null, rec: null };
   const i = version == null ? (rec.cur ?? rec.versions.length - 1) : version % rec.versions.length;
   return { url: rec.versions[i], rec };
+}
+// ---------- art versions: keep the first image forever, and save every new one as a file ----------
+const stamp = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`; };
+const artFileName = (name, face, kind) => `${safeName(name || 'card')}${face ? ' (back)' : ''} - ${kind} ${stamp()}.jpg`;
+const artFolder = () => `Art/${safeName(projCur?.name || 'Unsaved project')}`;
+async function addArtVersion(key, img, { name = '', face = 0, kind = 'generated', autosave = true } = {}) {
+  const rec = (await store.get(key)) || { versions: [], cur: 0 };
+  if (!rec.original) rec.original = rec.versions[0] || img;   // the first art this card ever had
+  if (!rec.originalAt) rec.originalAt = Date.now();
+  rec.versions.push(img); if (rec.versions.length > 4) rec.versions.shift();
+  rec.cur = rec.versions.length - 1;
+  await store.set(key, rec);
+  if (autosave && settings.autoSaveArt !== false) autoSaveArt(img, artFileName(name, face, kind));
+  return rec;
+}
+let autoSaveWarned = false;
+async function autoSaveArt(dataUrl, fileName) {
+  try {
+    const blob = await (await fetch(dataUrl)).blob();
+    const where = await saveQuiet(fileName, blob, artFolder());
+    if (where) LOG.log('info', 'files', `Saved ${fileName} to ${where}`);
+    else if (!autoSaveWarned) { autoSaveWarned = true; LOG.log('warn', 'files', 'Art is not being saved as files: in the web version, pick a folder in Settings → Saving files (Chrome or Edge on a computer), or use “Save all art” in Art.'); }
+  } catch (e) { LOG.log('warn', 'files', `Could not save ${fileName}: ${e.message}`); }
 }
 // per-card frame tweaks: { "<card id>:<face>": { ...only the settings that differ } }
 let cardFrames = LS.get('frame-card-v1', {});
@@ -765,9 +788,7 @@ $('#cvAdd').addEventListener('click', async () => {
       const c = ART_CROPS[e.crop] || ART_CROPS.standard;
       const art = await upscaleRegion(src, { x: c.x * src.width, y: c.y * src.height, w: c.w * src.width, h: c.h * src.height });
       const ak = artKey(e.card, 0);
-      const rec = (await store.get(ak)) || { versions: [], cur: 0 };
-      rec.versions.push(art.toDataURL('image/jpeg', 0.92)); if (rec.versions.length > 4) rec.versions.shift();
-      rec.cur = rec.versions.length - 1; await store.set(ak, rec);
+      await addArtVersion(ak, art.toDataURL('image/jpeg', 0.92), { name: e.card.name, kind: 'from scan' });
       delete item.printMode;
     } else {
       const img = e.mode === 'aifix' && e.fixed ? e.fixed : e.img;
@@ -1401,9 +1422,9 @@ async function pollBatches() {
             batchArt.delete(t.key);
             if (res.image) {
               const img = await downscale(await toDataUrl(res.image), 1400, 'image/jpeg', 0.92);
-              const r = (await store.get(t.key)) || { versions: [], cur: 0 };
-              r.versions.push(img); if (r.versions.length > 4) r.versions.shift(); r.cur = r.versions.length - 1;
-              await store.set(t.key, r); errors.delete(t.key);
+              const face = +t.key.split(':').pop() || 0;
+              const bd = deck.find(x => artKey(x.card, face) === t.key);
+              await addArtVersion(t.key, img, { name: bd?.card.name || t.name || 'card', face, kind: 'batch' }); errors.delete(t.key);
             } else errors.set(t.key, res.error);
             const i = deck.findIndex(d => d.card.faces.some((_, fi) => artKey(d.card, fi) === t.key));
             if (i >= 0) refreshTile(i);
@@ -1495,9 +1516,20 @@ $('#exportMode').innerHTML = EXPORT_MODES.map(([v, l]) => `<option value="${v}">
 if (!EXPORT_MODES.some(([v]) => v === settings.exportMode)) settings.exportMode = EXPORT_MODES[0][0];
 $('#exportMode').value = settings.exportMode;
 $('#exportFolder').value = settings.exportFolder;
+$('#autoSaveArt').checked = settings.autoSaveArt !== false;
+$('#autoSaveArt').addEventListener('change', e => { settings.autoSaveArt = e.target.checked; saveSettings(); refreshExportUI(); });
+async function autoSaveNote() {
+  const el = $('#autoSaveWhere'); if (!el) return;
+  if (settings.autoSaveArt === false) { el.textContent = 'Off. Art stays inside the app only (4 versions per card, plus the first one).'; return; }
+  const sub = ` › Art › ${safeName(projCur?.name || 'Unsaved project')}`;
+  if (isNative()) el.textContent = `Saved to Documents › ${safeName(settings.exportFolder || 'Azorize')}${sub}, one file per image.`;
+  else if (await webFolder()) el.textContent = `Saved to your chosen folder › ${safeName(settings.exportFolder || 'Azorize')}${sub}.`;
+  else el.textContent = 'In the web version, choose a folder below (Chrome or Edge on a computer) to save art automatically. Otherwise use “Save all art” in Art.';
+}
 $('#cvFormat').value = settings.cvFormat;
 $('#imageType').value = settings.imageType;
 async function refreshExportUI() {
+  autoSaveNote().catch(() => {});
   const loc = await describeLocation();
   const html = `Files are saved to <b>${esc(loc.label)}</b>${loc.path ? `<code>${esc(loc.path)}</code>` : ''}`;
   $('#exportWhere').innerHTML = html;
@@ -1520,7 +1552,7 @@ $('#exportMode').addEventListener('change', async e => {
   if (settings.exportMode === 'folder' && !(await webFolder())) { try { await pickWebFolder(); } catch { /* cancelled */ } }
   refreshExportUI();
 });
-$('#exportFolder').addEventListener('change', e => { settings.exportFolder = safeName(e.target.value) || 'AltArtStudio'; e.target.value = settings.exportFolder; saveSettings(); refreshExportUI(); });
+$('#exportFolder').addEventListener('change', e => { settings.exportFolder = safeName(e.target.value) || 'Azorize'; e.target.value = settings.exportFolder; saveSettings(); refreshExportUI(); });
 $('#cvFormat').addEventListener('change', e => { settings.cvFormat = e.target.value; saveSettings(); refreshExportUI(); });
 $('#imageType').addEventListener('change', e => { settings.imageType = e.target.value; saveSettings(); });
 $('#pickFolder').addEventListener('click', async () => { try { await pickWebFolder(); } catch { /* cancelled */ } refreshExportUI(); });
@@ -1685,10 +1717,8 @@ async function generateOne(i, fi, edit = null) {
     genTimes.push(Date.now() - t0); if (genTimes.length > 12) genTimes.shift();
     LOG.log('ai', 'AI', `Art done: ${d.card.name}${d.card.faces.length > 1 ? ` (face ${fi + 1})` : ''} in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     const img = await downscale(await toDataUrl(raw), 1400, 'image/jpeg', 0.92);
-    const rec = (await store.get(key)) || { versions: [], cur: 0 };
-    rec.versions.push(img);
-    if (rec.versions.length > 4) rec.versions.shift();
-    rec.cur = rec.versions.length - 1;
+    const had = await store.get(key);
+    const rec = await addArtVersion(key, img, { name: d.card.name, face: fi, kind: edit ? 'edit' : had?.versions?.length ? 'reroll' : 'original' });
     await store.set(key, rec);
   } catch (e) {
     errors.set(key, e.message);
@@ -1777,6 +1807,7 @@ async function openViewer(i, fi) {
 }
 async function refreshViewer() {
   if (viewer.i < 0 || !dlg.open) return;
+  refreshRestore().catch(() => {});
   const d = deck[viewer.i]; const fi = viewer.fi; const key = artKey(d.card, fi);
   $('#viewerName').textContent = d.card.faces[fi].name;
   $('#viewerLink').href = d.card.scryfall_uri;
@@ -1860,10 +1891,7 @@ $('#vUpload').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   const key = artKey(deck[viewer.i].card, viewer.fi);
   const img = await downscale(await readFileAsDataURL(f), 1400);
-  const rec = (await store.get(key)) || { versions: [], cur: 0 };
-  rec.versions.push(img); if (rec.versions.length > 4) rec.versions.shift();
-  rec.cur = rec.versions.length - 1;
-  await store.set(key, rec); e.target.value = '';
+  await addArtVersion(key, img, { name: deck[viewer.i].card.name, face: viewer.fi, kind: 'upload', autosave: false }); e.target.value = '';
   await refreshViewer(); refreshTile(viewer.i); updateArtStatus();
 });
 $('#vPng').addEventListener('click', async () => {
@@ -1918,10 +1946,7 @@ $('#vUseArt').addEventListener('click', async () => {
   try {
     const key = artKey(d.card, viewer.fi);
     const img = await downscale(await imageData(findSel.art, findCtx()), 1400);
-    const rec = (await store.get(key)) || { versions: [], cur: 0 };
-    rec.versions.push(img); if (rec.versions.length > 4) rec.versions.shift();
-    rec.cur = rec.versions.length - 1;
-    await store.set(key, rec);
+    await addArtVersion(key, img, { name: d.card.name, face: viewer.fi, kind: 'found art' });
     if (viewer.fi === 0 && d.printMode === 'image') { delete d.printMode; LS.set('deck-v1', deck); }
     await refreshViewer(); refreshTile(viewer.i); updateArtStatus();
     vMsg('Art added to this card in your frame.');
@@ -3166,6 +3191,52 @@ $('#clearCache').addEventListener('click', () => { localStorage.removeItem('scry
   if (settings.provider === 'openrouter') loadOrModels();
   showBack();
 })();
+
+// ---------- viewer: save the art itself, restore the first version ----------
+async function refreshRestore() {
+  const d = deck[viewer.i]; if (!d) return;
+  const rec = await store.get(artKey(d.card, viewer.fi));
+  $('#vRestore').hidden = !rec?.original || rec.versions[rec.cur] === rec.original;
+  $('#vSaveArt').hidden = !rec?.versions?.length;
+}
+$('#vRestore').addEventListener('click', async () => {
+  const d = deck[viewer.i]; if (!d) return;
+  const key = artKey(d.card, viewer.fi);
+  const rec = await store.get(key); if (!rec?.original) return;
+  const at = rec.versions.indexOf(rec.original);
+  if (at >= 0) rec.cur = at; else { rec.versions.push(rec.original); if (rec.versions.length > 4) rec.versions.shift(); rec.cur = rec.versions.length - 1; }
+  await store.set(key, rec); thumbs.clear();
+  vMsg('Original art restored. Your other versions are still there (use ‹ ›).');
+  refreshViewer(); refreshTile(viewer.i);
+});
+$('#vSaveArt').addEventListener('click', async () => {
+  const d = deck[viewer.i]; if (!d) return;
+  const { url } = await getArt(artKey(d.card, viewer.fi)); if (!url) return;
+  const blob = await (await fetch(url)).blob();
+  const r = await saveFiles([{ name: artFileName(d.card.name, viewer.fi, 'art'), blob }], { sub: artFolder(), title: `${d.card.name} art` });
+  vMsg(`Saved to ${r.where}.`);
+});
+$('#artSaveAll').addEventListener('click', async () => {
+  const b = $('#artSaveAll'); b.disabled = true; const st = $('#artStatus');
+  try {
+    const { default: JSZip } = await import('jszip');
+    const zip = new JSZip(); let n = 0;
+    for (const d of deck) for (let fi = 0; fi < d.card.faces.length; fi++) {
+      const rec = await store.get(artKey(d.card, fi)); if (!rec?.versions?.length) continue;
+      const base = `${safeName(d.card.name)}${fi ? ' (back)' : ''}`;
+      const add = (url, label) => { zip.file(`${base} - ${label}.jpg`, url.split(',')[1], { base64: true }); n++; };
+      if (rec.original && !rec.versions.includes(rec.original)) add(rec.original, 'original');
+      rec.versions.forEach((v, k) => add(v, v === rec.original ? 'original' : k === rec.cur ? 'current' : `version ${k + 1}`));
+      st.textContent = `Collecting art… ${n} images`;
+    }
+    if (!n) { st.textContent = 'No art yet.'; return; }
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const r = await saveBlob(blob, `${fileBase()}-art.zip`);
+    st.textContent = `Saved ${n} images (no text) to ${r.where}.`;
+    LOG.log('info', 'files', `Saved all art: ${n} images to ${r.where}`);
+  } catch (e) { st.textContent = 'Could not save: ' + e.message; LOG.log('error', 'files', 'Save all art failed: ' + e.message); }
+  finally { b.disabled = false; }
+});
 
 // ---------- deleting art and removing cards (Art section) ----------
 let artSel = null;   // Set of deck indexes while selecting

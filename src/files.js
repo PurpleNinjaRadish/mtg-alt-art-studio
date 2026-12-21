@@ -19,7 +19,7 @@ function blobToBase64(blob) {
 export const safeName = s => String(s || 'file').replace(/[^\p{L}\p{N} ._-]+/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'file';
 
 // ---------- export settings ----------
-const DEFAULTS = { exportMode: 'documents', exportFolder: 'AltArtStudio', cvFormat: 'images', imageType: 'png' };
+const DEFAULTS = { exportMode: 'documents', exportFolder: 'Azorize', cvFormat: 'images', imageType: 'png' };
 let cfg = { ...DEFAULTS };
 export function configureExport(settings) { cfg = { ...DEFAULTS, ...settings }; }
 const folderName = () => safeName(cfg.exportFolder || DEFAULTS.exportFolder);
@@ -163,4 +163,26 @@ export async function downscale(dataUrl, max = 1536, type = 'image/jpeg', q = 0.
   c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL(type, q);
+}
+
+// Quiet save for automatic art backups: no share sheet, no permission pop-ups on the web.
+// Android: Documents › <folder> › <sub>. Web: the folder picked in Settings, if the browser still allows it.
+// Returns where it went, or null when there's nowhere to save silently (plain web without a folder).
+let quietPermAsked = false;
+export async function saveQuiet(name, blob, sub = '') {
+  if (isNative()) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    if (!quietPermAsked) { quietPermAsked = true; await ensureAndroidPermission(Filesystem); }
+    const dir = [folderName(), ...sub.split('/').filter(Boolean).map(safeName)].join('/');
+    await Filesystem.writeFile({ path: `${dir}/${name}`, data: await blobToBase64(blob), directory: Directory.Documents, recursive: true });
+    return `Documents › ${dir.replace(/\//g, ' › ')}`;
+  }
+  const h = await webFolder();
+  if (!h) return null;
+  if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted') return null;
+  let dir = await h.getDirectoryHandle(folderName(), { create: true });
+  for (const part of sub.split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(safeName(part), { create: true });
+  const fh = await dir.getFileHandle(name, { create: true });
+  const w = await fh.createWritable(); await w.write(blob); await w.close();
+  return `${h.name} › ${folderName()}${sub ? ' › ' + sub.split('/').map(safeName).join(' › ') : ''}`;
 }

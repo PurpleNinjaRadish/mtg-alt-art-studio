@@ -33,6 +33,13 @@ Combos need the Android app or the Docker server (route `/api/spellbook/find-my-
 - Every page has a **Clear this page** button (trash icon in the header): AI builder chat, deck list, analysis, art, style, frame, single card, convert, print options, collection, judge chat and console. Each one says what it clears and asks first.
 - **Print → Cards from** picks the *Deck list*, *Converted cards* (each card's processed image, or the upscaled scan) or both. Exports are named after the project.
 
+### Where generated art lives, and getting originals back
+
+Generated art is stored **without text** (the frame and text are drawn on top when a card is shown or printed). Inside the app it lives in the app's private storage: up to 4 versions per card face, plus the **first art the card ever had**, which is kept even after more rerolls or edits.
+
+- **Automatic files** (Settings → Export & files, on by default): every new image is also saved as a JPG, named like `Sol Ring - reroll 2026-12-21 14-05-12.jpg`. Android: *Documents › Azorize › Art › <project name>*. Web: the folder you pick (Chrome or Edge on a computer).
+- In the card viewer: **Restore original** and **Save art (no text)**. In Art: **Save all art (no text)** makes one ZIP with every version and the original.
+
 ### Console and bug reports
 
 The **Console** (terminal icon next to the gear) shows what the app did recently: every AI request and what came back (text, image size, tokens, finish reason, errors), other network calls, retries and app errors. A red badge counts new errors. **Copy bug report** copies a report with the app build, settings summary and log; **Save as file** saves it. API keys, tokens and image data are removed before anything is logged.
