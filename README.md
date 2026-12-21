@@ -45,6 +45,11 @@ Generated art is stored **without text** (the frame and text are drawn on top wh
 
 The **Console** (terminal icon next to the gear) shows what the app did recently: every AI request and what came back (text, image size, tokens, finish reason, errors), other network calls, retries and app errors. A red badge counts new errors. **Copy bug report** copies a report with the app build, settings summary and log; **Save as file** saves it. API keys, tokens and image data are removed before anything is logged.
 
+**Storage browser** (Console → *App storage* and *Files*):
+
+- *App storage* shows what the app keeps inside itself, grouped with sizes: card art (every version and the original), real card images, saved projects, converted cards, the collection, settings and lists. Tap an item to preview it, save a copy or delete it. API keys are always hidden.
+- *Files* is a file manager for the save folder: on Android *Documents › Azorize* (art, PDFs, zips, bug reports); on the web, the folder chosen in Settings (Chrome or Edge on a computer). Open folders, preview images and text, share (Android) or download a copy, and delete files or folders.
+
 ### Art generation reliability
 
 AI requests time out after 150 s instead of hanging. Busy or rate-limited replies (429, 500–504, "overloaded", time-outs) are retried up to 3 times with back-off (using Google's suggested delay when given); if a card still fails it goes back in line and new cards pause for 60 s. Only a bad key, billing or a daily-quota error stops the whole queue. The Art status shows how many are generating and waiting, and roughly how long is left.

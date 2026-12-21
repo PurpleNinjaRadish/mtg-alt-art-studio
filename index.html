@@ -136,6 +136,10 @@
 
     <!-- CONSOLE -->
     <section id="tab-console" class="tab">
+      <div class="con-views" role="tablist">
+        <button data-cv="log" class="on">Log</button><button data-cv="store">App storage</button><button data-cv="files">Files</button>
+      </div>
+      <div id="conLogPane">
       <p class="hint small">Everything the app did recently: AI requests and replies, network calls and errors. Keys and images are never stored here. When something goes wrong, tap <strong>Copy bug report</strong> and paste it to Claude.</p>
       <div class="row tight con-actions">
         <button class="btn primary" id="conCopy">Copy bug report</button>
@@ -147,6 +151,18 @@
       </div>
       <label class="check small"><input type="checkbox" id="conFollow" checked /> Show new entries as they happen</label>
       <div id="conList" class="con-list" aria-live="polite"></div>
+      </div>
+      <div id="conStorePane" hidden>
+        <p class="hint small">What the app keeps inside itself (not visible as files). Tap an item to look at it, save a copy or delete it. API keys are hidden.</p>
+        <div id="stUsage" class="status"></div>
+        <div class="row tight"><button class="btn small" id="stRefresh">Refresh</button></div>
+        <div id="stList"></div>
+      </div>
+      <div id="conFilesPane" hidden>
+        <p class="hint small">Files the app has saved: art, PDFs, exports and bug reports. Tap a folder to open it, a file to preview, share or delete it.</p>
+        <div class="fm-path"><button class="btn small ghost" id="fmUp" disabled>‹ Up</button><span id="fmWhere"></span></div>
+        <div id="fmList"></div>
+      </div>
     </section>
 
     <!-- COLLECTION -->
@@ -770,6 +786,12 @@
     <button data-mode="collection"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Collection</button>
     <button data-mode="judge"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z"/></svg>Judge</button>
   </nav>
+
+  <dialog id="storeDlg" class="sheet-dlg store-dlg">
+    <div class="cvv-head"><strong id="sdTitle">Item</strong><button class="xbtn" id="sdX" aria-label="Close">✕</button></div>
+    <div id="sdBody" class="sd-body"></div>
+    <div id="sdBtns" class="sheet-btns"></div>
+  </dialog>
 
   <dialog id="sheetDlg" class="sheet-dlg">
     <div class="cvv-head"><strong id="sheetTitle">Card</strong><button class="xbtn" id="sheetX" aria-label="Close">✕</button></div>

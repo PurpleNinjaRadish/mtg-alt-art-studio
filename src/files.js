@@ -186,3 +186,71 @@ export async function saveQuiet(name, blob, sub = '') {
   const w = await fh.createWritable(); await w.write(blob); await w.close();
   return `${h.name} › ${folderName()}${sub ? ' › ' + sub.split('/').map(safeName).join(' › ') : ''}`;
 }
+
+// ---------- file manager (Console → Files) ----------
+// Paths are relative to the export folder: '' is the folder itself, 'Art/My deck' a subfolder.
+export function filesRootLabel() { return isNative() ? `Documents › ${folderName()}` : null; }
+async function webDir(path, create = false) {
+  const h = await webFolder(); if (!h) return null;
+  if (h.queryPermission && (await h.queryPermission({ mode: 'read' })) !== 'granted'
+    && (!h.requestPermission || (await h.requestPermission({ mode: 'read' })) !== 'granted')) throw new Error('The browser did not allow reading that folder. Pick it again in Settings.');
+  let dir = await h.getDirectoryHandle(folderName(), { create });
+  for (const part of path.split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(part);
+  return { dir, root: h.name };
+}
+// [{ name, type: 'file'|'directory', size, mtime, uri }]
+export async function listDir(path = '') {
+  if (isNative()) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    const full = [folderName(), ...path.split('/').filter(Boolean)].join('/');
+    try {
+      const r = await Filesystem.readdir({ path: full, directory: Directory.Documents });
+      return { where: `Documents › ${full.replace(/\//g, ' › ')}`, entries: r.files.map(f => ({ name: f.name, type: f.type, size: f.size || 0, mtime: f.mtime || 0, uri: f.uri })) };
+    } catch (e) {
+      if (!path && /not exist|does not exist|not found/i.test(e.message)) return { where: `Documents › ${full}`, entries: [], missing: true };
+      throw e;
+    }
+  }
+  const w = await webDir(path).catch(e => { if (/NotFound|could not be found/i.test(e.name + e.message)) return { dir: null }; throw e; });
+  if (!w) return null;
+  if (!w.dir) return { where: folderName(), entries: [], missing: true };
+  const entries = [];
+  for await (const [name, h] of w.dir.entries()) {
+    if (h.kind === 'directory') entries.push({ name, type: 'directory', size: 0, mtime: 0 });
+    else { const f = await h.getFile(); entries.push({ name, type: 'file', size: f.size, mtime: f.lastModified }); }
+  }
+  return { where: `${w.root} › ${folderName()}${path ? ' › ' + path.split('/').join(' › ') : ''}`, entries };
+}
+export async function readFileURL(path) {
+  if (isNative()) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    const full = [folderName(), ...path.split('/').filter(Boolean)].join('/');
+    const r = await Filesystem.readFile({ path: full, directory: Directory.Documents });
+    const ext = path.split('.').pop().toLowerCase();
+    const mime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf', zip: 'application/zip', json: 'application/json', txt: 'text/plain', csv: 'text/csv' }[ext] || 'application/octet-stream';
+    return typeof r.data === 'string' ? `data:${mime};base64,${r.data}` : URL.createObjectURL(r.data);
+  }
+  const parts = path.split('/'); const name = parts.pop();
+  const w = await webDir(parts.join('/'));
+  return URL.createObjectURL(await (await w.dir.getFileHandle(name)).getFile());
+}
+export async function deletePath(path, isDir = false) {
+  if (isNative()) {
+    const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    const full = [folderName(), ...path.split('/').filter(Boolean)].join('/');
+    if (isDir) await Filesystem.rmdir({ path: full, directory: Directory.Documents, recursive: true });
+    else await Filesystem.deleteFile({ path: full, directory: Directory.Documents });
+    return;
+  }
+  const parts = path.split('/'); const name = parts.pop();
+  const h = await webFolder();
+  if (h?.requestPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted') await h.requestPermission({ mode: 'readwrite' });
+  const w = await webDir(parts.join('/'));
+  await w.dir.removeEntry(name, { recursive: isDir });
+}
+export async function sharePath(path, entry) {
+  if (!isNative()) return false;
+  const { Share } = await import('@capacitor/share');
+  await Share.share({ title: path.split('/').pop(), files: [entry.uri], dialogTitle: 'Share' });
+  return true;
+}

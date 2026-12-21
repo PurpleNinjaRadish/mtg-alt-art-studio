@@ -22,7 +22,7 @@ import { getText, getJson } from './net.js';
 import * as AN from './analysis.js';
 import * as LOG from './log.js';
 import { findCombos } from './combos.js';
-import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName, saveQuiet } from './files.js';
+import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureExport, describeLocation, recentExports, shareRecent, pickWebFolder, forgetWebFolder, canPickFolder, webFolder, safeName, saveQuiet, listDir, readFileURL, deletePath, sharePath } from './files.js';
 
 LOG.installErrorLogging();
 LOG.installFetchLogging();
@@ -3469,6 +3469,156 @@ $('#conSave').addEventListener('click', async () => {
 });
 $('#conClear').addEventListener('click', () => { if (confirm('Clear the console log?')) { LOG.clearLog(); renderConsole(); } });
 conBadge();
+
+// ---------- Console: App storage and Files ----------
+const fmtBytes = n => n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
+function sizeOf(v) {
+  if (v == null) return 0;
+  if (typeof v === 'string') return v.length;
+  if (typeof FileSystemHandle !== 'undefined' && v instanceof FileSystemHandle) return 0;
+  if (v.versions) return v.versions.reduce((t, x) => t + (x?.length || 0), 0) + (v.original && !v.versions.includes(v.original) ? v.original.length : 0) + 200;
+  try { return JSON.stringify(v).length; } catch { return 0; }
+}
+// never show secrets, even in the storage browser
+function maskSecrets(v) {
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const o = {};
+    for (const [k, x] of Object.entries(v)) o[k] = /key|token|secret|password/i.test(k) && typeof x === 'string' && x ? (x.length > 8 ? `${x.slice(0, 4)}…(hidden)` : '(hidden)') : maskSecrets(x);
+    return o;
+  }
+  if (Array.isArray(v)) return v.map(maskSecrets);
+  return v;
+}
+const ST_GROUPS = [
+  ['art:', 'Card art (no text)'], ['print:', 'Card images (real printings)'], ['project:', 'Saved projects'],
+  ['cv-session', 'Converted cards'], ['styleRef', 'Style reference image'], ['maker-art', 'Single card art'],
+  ['collection-v1', 'Collection'], ['ck-prices', 'Card Kingdom prices (cache)'], ['export-dir', 'Chosen save folder'],
+];
+const groupOf = k => (ST_GROUPS.find(([p]) => String(k).startsWith(p)) || [null, 'Other app data'])[1];
+let stItems = [];
+async function renderStorage() {
+  $('#stList').innerHTML = '<p class="hint small">Reading storage…</p>';
+  try {
+    const est = await navigator.storage?.estimate?.();
+    $('#stUsage').textContent = est ? `Using ${fmtBytes(est.usage || 0)} of about ${fmtBytes(est.quota || 0)} available to the app.` : '';
+  } catch { /* not supported */ }
+  const names = await artNameMap().catch(() => ({}));
+  stItems = [];
+  for (const k of await store.keys()) {
+    const v = await store.get(k);
+    let label = String(k);
+    if (String(k).startsWith('art:')) { const [, oid, fi] = String(k).split(':'); label = `${v?.name || names[oid] || 'Unknown card'}${+fi ? ' (back)' : ''} · ${v?.versions?.length || 0} version${v?.versions?.length === 1 ? '' : 's'}${v?.original && !v.versions?.includes(v.original) ? ' + original' : ''}`; }
+    else if (String(k).startsWith('project:')) label = `${v?.name || 'Project'}${v?.savedAt ? ' · ' + new Date(v.savedAt).toLocaleDateString() : ''}`;
+    else if (k === 'cv-session') label = `${Array.isArray(v) ? v.length : v?.cv?.length || 0} converted cards`;
+    else if (k === 'collection-v1') label = `${v?.sources?.length || 0} imported list(s)${v?.link ? ' + Drive link' : ''}`;
+    else if (k === 'export-dir') label = v?.name ? `Folder “${v.name}”` : 'Folder';
+    stItems.push({ src: 'idb', key: k, label, group: groupOf(k), size: sizeOf(v) });
+  }
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    stItems.push({ src: 'ls', key: k, label: k, group: 'Settings and lists (browser storage)', size: (localStorage.getItem(k) || '').length });
+  }
+  const groups = new Map();
+  for (const it of stItems) { if (!groups.has(it.group)) groups.set(it.group, []); groups.get(it.group).push(it); }
+  const order = [...ST_GROUPS.map(g => g[1]), 'Other app data', 'Settings and lists (browser storage)'];
+  $('#stList').innerHTML = [...groups.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([g, list]) => {
+    list.sort((a, b) => b.size - a.size);
+    const total = list.reduce((t, x) => t + x.size, 0);
+    return `<details class="st-group"><summary><span>${esc(g)}</span><span class="hint small">${list.length} · ${fmtBytes(total)}</span></summary>
+      ${list.map(it => `<button class="st-item" data-st="${stItems.indexOf(it)}"><span>${esc(it.label)}</span><span class="hint small">${fmtBytes(it.size)}</span></button>`).join('')}</details>`;
+  }).join('') || '<p class="hint small">Nothing stored yet.</p>';
+}
+function storeDlg(title, body, buttons) {
+  $('#sdTitle').textContent = title; $('#sdBody').innerHTML = body;
+  $('#sdBtns').innerHTML = buttons.map((b, i) => `<button class="btn ${b.cls || ''}" data-sd="${i}">${esc(b.label)}</button>`).join('');
+  $('#sdBtns').querySelectorAll('[data-sd]').forEach(el => el.addEventListener('click', async () => { const b = buttons[+el.dataset.sd]; if (b.run) { if (await b.run() !== false) closeModal($('#storeDlg')); } else closeModal($('#storeDlg')); }));
+  openModal($('#storeDlg'));
+}
+$('#sdX').addEventListener('click', () => closeModal($('#storeDlg')));
+const jsonPreview = v => `<pre class="sd-pre">${esc(LOG.redact(JSON.stringify(maskSecrets(v), (k, x) => typeof x === 'string' && x.length > 300 ? x.slice(0, 120) + `…(${fmtBytes(x.length)})` : x, 1)).slice(0, 6000))}</pre>`;
+$('#stList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-st]'); if (!b) return;
+  const it = stItems[+b.dataset.st];
+  const del = { label: 'Delete', cls: 'danger', run: async () => {
+    const warn = it.src === 'ls' ? 'This resets that part of the app (for example settings or the deck list).' : String(it.key).startsWith('art:') ? 'All versions of this card’s art, including the original, will be gone.' : '';
+    if (!confirm(`Delete “${it.label}”? This can’t be undone.\n\n${warn}`)) return false;
+    if (it.src === 'ls') localStorage.removeItem(it.key); else await store.del(it.key);
+    LOG.log('info', 'storage', `Deleted ${it.src === 'ls' ? 'browser' : 'app'} storage item: ${it.key}`);
+    thumbs.clear(); renderStorage();
+  } };
+  if (it.src === 'ls') {
+    let v = localStorage.getItem(it.key); try { v = JSON.parse(v); } catch { /* plain text */ }
+    return storeDlg(it.key, `<p class="hint small">${fmtBytes(it.size)} in browser storage.</p>` + jsonPreview(v), [
+      { label: 'Save a copy', run: async () => { await saveBlob(new Blob([JSON.stringify(maskSecrets(v), null, 2)], { type: 'application/json' }), `${safeName(it.key)}.json`); } }, del, { label: 'Close', cls: 'ghost' }]);
+  }
+  const v = await store.get(it.key);
+  if (String(it.key).startsWith('art:') || String(it.key).startsWith('print:') || ['styleRef', 'maker-art'].includes(it.key)) {
+    const imgs = v?.versions ? [...(v.original && !v.versions.includes(v.original) ? [['original', v.original]] : []), ...v.versions.map((x, i) => [x === v.original ? 'original' : i === v.cur ? 'current' : `version ${i + 1}`, x])]
+      : [[it.key, typeof v === 'string' ? v : v?.url || v?.img || v?.data || '']];
+    return storeDlg(it.label, `<div class="sd-imgs">${imgs.filter(x => String(x[1]).startsWith('data:image') || String(x[1]).startsWith('blob:')).map(([l, u]) => `<figure><img src="${u}" alt=""><figcaption>${esc(l)}</figcaption></figure>`).join('') || jsonPreview(v)}</div>`, [
+      { label: 'Save images', run: async () => {
+        const files = []; for (const [l, u] of imgs) if (String(u).startsWith('data:image')) files.push({ name: `${safeName(it.label.split(' · ')[0])} - ${l}.jpg`, blob: await (await fetch(u)).blob() });
+        const r = await saveFiles(files, { sub: 'Storage copies', title: it.label }); LOG.log('info', 'storage', `Saved ${files.length} image(s) to ${r.where}`);
+      } }, del, { label: 'Close', cls: 'ghost' }]);
+  }
+  if (String(it.key).startsWith('project:')) {
+    const cards = (() => { try { const d = v?.ls?.['deck-v1']; const l = typeof d === 'string' ? JSON.parse(d) : d; return l?.length || 0; } catch { return 0; } })();
+    return storeDlg(it.label, `<p>${cards} cards in the deck list · ${fmtBytes(it.size)}${v?.savedAt ? ` · saved ${new Date(v.savedAt).toLocaleString()}` : ''}</p><p class="hint small">Open, rename or export it from Deck list → Projects.</p>`, [
+      { label: 'Go to Projects', run: () => { closeModal($('#storeDlg')); showTab('deck'); setTimeout(() => $('#projOpen').click(), 200); } }, del, { label: 'Close', cls: 'ghost' }]);
+  }
+  storeDlg(it.label, `<p class="hint small">${esc(String(it.key))} · ${fmtBytes(it.size)}</p>` + (it.key === 'export-dir' ? '<p>The folder you picked for saving files. Delete it to save to Downloads again.</p>' : jsonPreview(v)), [
+    ...(it.key === 'export-dir' ? [] : [{ label: 'Save a copy', run: async () => { await saveBlob(new Blob([JSON.stringify(maskSecrets(v), null, 2)], { type: 'application/json' }), `${safeName(String(it.key))}.json`); } }]), del, { label: 'Close', cls: 'ghost' }]);
+});
+$('#stRefresh').addEventListener('click', renderStorage);
+
+// Files
+let fmPath = '', fmEntries = [];
+async function renderFiles() {
+  $('#fmUp').disabled = !fmPath;
+  $('#fmList').innerHTML = '<p class="hint small">Reading the folder…</p>';
+  try {
+    const r = await listDir(fmPath);
+    if (!r) {
+      $('#fmWhere').textContent = '';
+      $('#fmList').innerHTML = `<p>No folder to show.</p><p class="hint small">${canPickFolder() ? 'In the web version, files go to Downloads, which the app can’t look into. Choose a save folder in Settings → Export &amp; files to browse it here.' : 'This browser can’t look into folders. The Android app can, and so can Chrome or Edge on a computer.'}</p>${canPickFolder() ? '<button class="btn small" data-go="settings" id="fmPick">Open Settings</button>' : ''}`;
+      $('#fmPick')?.addEventListener('click', () => showTab('settings'));
+      return;
+    }
+    $('#fmWhere').textContent = r.where;
+    fmEntries = r.entries.sort((a, b) => (a.type === b.type ? 0 : a.type === 'directory' ? -1 : 1) || (b.mtime - a.mtime) || a.name.localeCompare(b.name));
+    if (r.missing) { $('#fmList').innerHTML = '<p class="hint small">Nothing saved yet. The folder is created the first time the app saves a file.</p>'; return; }
+    const total = fmEntries.reduce((t, x) => t + (x.size || 0), 0);
+    $('#fmList').innerHTML = (fmEntries.length ? `<p class="hint small">${fmEntries.filter(x => x.type === 'directory').length} folder(s), ${fmEntries.filter(x => x.type === 'file').length} file(s) · ${fmtBytes(total)}</p>` : '<p class="hint small">This folder is empty.</p>') +
+      fmEntries.map((f, i) => `<button class="fm-row" data-fm="${i}"><span class="fm-ic">${f.type === 'directory' ? '📁' : /\.(jpe?g|png|webp)$/i.test(f.name) ? '🖼' : /\.pdf$/i.test(f.name) ? '📄' : /\.zip$/i.test(f.name) ? '🗜' : '📃'}</span><span class="fm-n">${esc(f.name)}</span><span class="hint small">${f.type === 'file' ? fmtBytes(f.size) : ''}${f.mtime ? ' · ' + new Date(f.mtime).toLocaleDateString() : ''}</span></button>`).join('') +
+      (fmPath ? `<button class="btn small danger" id="fmDelDir">Delete this folder</button>` : '');
+    $('#fmDelDir')?.addEventListener('click', async () => {
+      if (!confirm(`Delete the folder “${fmPath.split('/').pop()}” and everything in it? This can’t be undone.`)) return;
+      try { await deletePath(fmPath, true); LOG.log('info', 'files', `Deleted folder ${fmPath}`); fmPath = fmPath.split('/').slice(0, -1).join('/'); renderFiles(); } catch (e) { alert('Could not delete: ' + e.message); }
+    });
+  } catch (e) { $('#fmList').innerHTML = `<p class="status err">${esc(e.message)}</p>`; LOG.log('error', 'files', 'File manager: ' + e.message); }
+}
+$('#fmUp').addEventListener('click', () => { fmPath = fmPath.split('/').slice(0, -1).join('/'); renderFiles(); });
+$('#fmList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-fm]'); if (!b) return;
+  const f = fmEntries[+b.dataset.fm]; const path = [fmPath, f.name].filter(Boolean).join('/');
+  if (f.type === 'directory') { fmPath = path; renderFiles(); return; }
+  const isImg = /\.(jpe?g|png|webp)$/i.test(f.name);
+  let url = '';
+  if (isImg || /\.(txt|json|csv)$/i.test(f.name)) { try { url = await readFileURL(path); } catch (err) { url = ''; LOG.log('warn', 'files', `Could not read ${path}: ${err.message}`); } }
+  let body = `<p class="hint small">${fmtBytes(f.size)}${f.mtime ? ' · ' + new Date(f.mtime).toLocaleString() : ''}</p>`;
+  if (isImg && url) body += `<img class="sd-big" src="${url}" alt="">`;
+  else if (url) { try { body += `<pre class="sd-pre">${esc(LOG.redact((await (await fetch(url)).text()).slice(0, 6000)))}</pre>`; } catch { /* binary */ } }
+  storeDlg(f.name, body, [
+    ...(isNative() ? [{ label: 'Share / open with…', run: async () => { await sharePath(path, f); } }] : [{ label: 'Download a copy', run: async () => { const blob = await (await fetch(url || await readFileURL(path))).blob(); await saveBlob(blob, f.name); } }]),
+    { label: 'Delete', cls: 'danger', run: async () => { if (!confirm(`Delete “${f.name}”? This can’t be undone.`)) return false; await deletePath(path); LOG.log('info', 'files', `Deleted ${path}`); renderFiles(); } },
+    { label: 'Close', cls: 'ghost' }]);
+});
+document.querySelectorAll('[data-cv]').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-cv]').forEach(x => x.classList.toggle('on', x === b));
+  $('#conLogPane').hidden = b.dataset.cv !== 'log'; $('#conStorePane').hidden = b.dataset.cv !== 'store'; $('#conFilesPane').hidden = b.dataset.cv !== 'files';
+  if (b.dataset.cv === 'store') renderStorage();
+  if (b.dataset.cv === 'files') renderFiles();
+}));
 
 // ---------- deck analysis ----------
 const AN_SYSTEM = `You are an expert Magic: The Gathering deck reviewer for every format (Commander and 60-card formats). You get a decklist and a statistical summary from the app.
