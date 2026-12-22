@@ -31,7 +31,8 @@ Combos need the Android app or the Docker server (route `/api/spellbook/find-my-
 
 - A project saves the deck, art, card images, converted cards, style, frames, **the AI builder chat and the deck analysis** (format, role fixes, combos, the AI review and its options). After **Save**, choose *Keep working on it* or *Start a new project*, which clears every page.
 - Every page has a **Clear this page** button (trash icon in the header): AI builder chat, deck list, analysis, art, style, frame, single card, convert, print options, collection, judge chat and console. Each one says what it clears and asks first.
-- **Print → Cards from** picks the *Deck list*, *Converted cards* (each card's processed image, or the upscaled scan) or both. Exports are named after the project.
+- **Print → Cards from**: tick any of *Deck list*, *Converted cards* (each card's processed image, or the upscaled scan) and *My images*. Exports are named after the project.
+- **Print → My images**: add your own card images and they print exactly as they are, with no frame, text, AI or clean-up (not even the gold-paper knockout). Card-shaped images go into the PDF untouched; others are trimmed, padded with white or stretched to card shape, as you choose. Set copies per image. **Add frame & text** instead uses the picture as that card's art (type the card name), puts the card in the deck list and prints it with the frame and rules text. My images are saved with the project; the same file isn't added twice.
 
 ### Where generated art lives, and getting originals back
 

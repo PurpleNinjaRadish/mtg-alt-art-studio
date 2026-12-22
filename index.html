@@ -611,8 +611,11 @@
             <div>
               <label class="lbl">Card backs
                 <select id="pBackMode"><option value="all">Card back on every card</option><option value="dfc">No card back — only double-faced cards print a back</option><option value="none">No backs at all</option></select></label>
-              <label class="lbl">Cards from
-                <select data-p="source"><option value="deck">Deck list</option><option value="convert">Converted cards (Convert)</option><option value="both">Deck list and converted cards</option></select></label>
+              <fieldset class="src-pick"><legend>Cards from</legend>
+                <label class="check"><input type="checkbox" data-p="srcDeck" /> Deck list</label>
+                <label class="check"><input type="checkbox" data-p="srcConvert" /> Converted cards (Convert)</label>
+                <label class="check"><input type="checkbox" data-p="srcImages" /> My images (printed as-is)</label>
+              </fieldset>
               <label class="lbl">Proxies
                 <select data-p="proxyMode"><option value="all">Proxy every card</option><option value="missing">Only cards I don't own (uses My collection)</option></select></label>
               <label class="lbl">Cards to print
@@ -622,6 +625,18 @@
               <button id="backClear" class="btn ghost">Use default back</button>
             </div>
           </div>
+
+          <details class="pt-sec" id="myImgBox">
+            <summary>My images <span id="myImgTag" class="badge"></span></summary>
+            <p class="hint small">Your own card images. They print exactly as they are: no frame, no text, no AI and no clean-up. They're saved with the project.</p>
+            <div class="row tight">
+              <label class="file btn primary">Add images…<input type="file" id="myImgFiles" accept="image/*" multiple hidden /></label>
+              <button class="btn ghost" id="myImgClear" hidden>Remove all</button>
+            </div>
+            <label class="lbl">If an image isn't card-shaped
+              <select id="myImgFit"><option value="cover">Fill the card (trim the edges)</option><option value="contain">Show the whole image (white edges)</option><option value="stretch">Stretch to the card</option></select></label>
+            <div id="myImgList" class="myimg-list"></div>
+          </details>
 
           <details class="pt-sec" id="koBox">
             <summary>Gold / colored paper <span id="koTag" class="badge"></span></summary>

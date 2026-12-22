@@ -13,7 +13,7 @@ export const PAGES = {
 };
 
 export const PRINT_BASE = {
-  source: 'deck',                           // deck | convert | both
+  srcDeck: true, srcConvert: false, srcImages: false,   // where printed cards come from
   page: 'letter', pageW: 215.9, pageH: 279.4, orientation: 'portrait',
   cols: 0, rows: 0, margin: 3,               // 0 = as many as fit
   cardW: CARD_MM.w, cardH: CARD_MM.h, scale: 100,

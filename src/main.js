@@ -27,6 +27,7 @@ import { saveBlob, saveFiles, readFileAsDataURL, downscale, isNative, configureE
 LOG.installErrorLogging();
 LOG.installFetchLogging();
 LOG.log('info', 'app', `Azorize started (${Capacitor.isNativePlatform() ? 'Android app' : 'web'})`);
+let myImgs = [];   // Print → My images: [{ id, name, img, qty, hash }]
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2244,13 +2245,16 @@ function renderPrintUI() {
   $('#pBackMode').value = P.duplex === false ? 'none' : P.backMode;
   const L = printLayout(P), pg = pageSize(P);
   $('#pPreview').innerHTML = previewSVG(P);
-  const nDeck = (P.source || 'deck') === 'convert' ? 0 : deck.filter(d => (P.which === 'dfc' ? d.card.dfc : P.which === 'single' ? !d.card.dfc : true)).reduce((t, d) => t + (P.proxyMode === 'missing' ? needOf(d) : d.entry.qty), 0);
-  const nCv = (P.source || 'deck') === 'deck' || P.which === 'dfc' ? 0 : cvPrintItems().length;
-  const n = nDeck + nCv;
+  const nDeck = P.srcDeck === false ? 0 : deck.filter(d => (P.which === 'dfc' ? d.card.dfc : P.which === 'single' ? !d.card.dfc : true)).reduce((t, d) => t + (P.proxyMode === 'missing' ? needOf(d) : d.entry.qty), 0);
+  const nCv = !P.srcConvert || P.which === 'dfc' ? 0 : cvPrintItems().length;
+  const nMy = !P.srcImages || P.which === 'dfc' ? 0 : myImgs.reduce((t, m) => t + (m.qty ?? 1), 0);
+  const n = nDeck + nCv + nMy;
   $('#pSummary').textContent = `${(PAGES_LABEL[P.page] || 'Custom')} ${P.orientation}, ${Math.round(pg.w)}×${Math.round(pg.h)} mm · ${L.cols}×${L.rows} = ${L.per} cards per page` +
-    (P.bleed ? ` · ${P.bleed} mm bleed` : '') + (P.gap ? ` · ${P.gap} mm gaps` : '') + (n ? ` · ${nDeck && nCv ? `${nDeck} deck + ${nCv} converted = ` : nCv ? 'converted: ' : 'your deck: '}${n} cards on ${Math.ceil(n / L.per)} page(s)` : (P.source === 'convert' ? ' · no converted cards yet' : ''));
+    (P.bleed ? ` · ${P.bleed} mm bleed` : '') + (P.gap ? ` · ${P.gap} mm gaps` : '') + (n ? ` · ${[nDeck && `${nDeck} deck`, nCv && `${nCv} converted`, nMy && `${nMy} of my images`].filter(Boolean).join(' + ')}${[nDeck, nCv, nMy].filter(Boolean).length > 1 ? ` = ${n}` : ''} cards on ${Math.ceil(n / L.per)} page(s)` : ' · nothing selected to print');
 }
 const PAGES_LABEL = { letter: 'US Letter', a4: 'A4', legal: 'US Legal', tabloid: 'Tabloid', a3: 'A3', custom: 'Custom' };
+// older settings used one "source" value
+if (P.source) { if (P.source === 'convert') { P.srcDeck = false; P.srcConvert = true; } else if (P.source === 'both') { P.srcDeck = true; P.srcConvert = true; } delete P.source; }
 function printChanged() { settings.print = { ...P }; saveSettings(); renderPrintUI(); if ($('#koBox')?.open) koLater(); }
 document.querySelectorAll('[data-p]').forEach(el => el.addEventListener('change', () => {
   const k = el.dataset.p, num = el.type === 'number' || el.type === 'range' || ['cols', 'rows'].includes(k);
@@ -2358,14 +2362,14 @@ async function deckSlots(st, limit = 0, forPdf = false) {
   const cardBack = wantBack && P.backMode === 'all' ? await renderBackURL() : null;
   const which = P.which || 'all';
   const slots = [];
-  const src = P.source || 'deck';
-  if (src !== 'convert') for (const d of deck) {
+  if (P.srcDeck !== false) for (const d of deck) {
     if (which === 'dfc' && !d.card.dfc) continue;
     if (which === 'single' && d.card.dfc) continue;
     const copies = P.proxyMode === 'missing' ? needOf(d) : d.entry.qty;
     for (let n = 0; n < copies; n++) slots.push({ d, n });
   }
-  if (src !== 'deck' && which !== 'dfc') for (const d of cvPrintItems()) slots.push({ d, n: 0 });
+  if (P.srcConvert && which !== 'dfc') for (const d of cvPrintItems()) slots.push({ d, n: 0 });
+  if (P.srcImages && which !== 'dfc') for (const d of await myPrintItems()) for (let n = 0; n < d.entry.qty; n++) slots.push({ d, n });
   const use = limit ? slots.slice(0, limit) : slots;
   const face = async (d, fi, n, k, isBack = false) => {
     let version = null;
@@ -2376,7 +2380,7 @@ async function deckSlots(st, limit = 0, forPdf = false) {
     }
     const ko = forPdf && P.koOn && (!isBack || P.koBacks);
     const id = `${d.key}|${fi}|${version}|${ko}`;
-    if (!imgs.has(id) && d.cvImg) { st.textContent = `Adding ${k} of ${use.length}: ${d.card.name}`; imgs.set(id, ko ? (await knockoutURL(d.cvImg, koOpts(), { type: 'image/png' })).url : d.cvImg); }
+    if (!imgs.has(id) && d.cvImg) { st.textContent = `Adding ${k} of ${use.length}: ${d.card.name}`; imgs.set(id, ko && !d.raw ? (await knockoutURL(d.cvImg, koOpts(), { type: 'image/png' })).url : d.cvImg); }
     if (!imgs.has(id)) { st.textContent = `Rendering ${k} of ${use.length}: ${d.card.name}`; imgs.set(id, await koFace(d, fi, { type: 'image/png', version }, ko)); }
     return imgs.get(id);
   };
@@ -2393,9 +2397,9 @@ async function deckSlots(st, limit = 0, forPdf = false) {
 }
 const fileBase = () => (projCur?.name ? safeName(projCur.name).replace(/\s+/g, '-').toLowerCase() : 'azorize');
 function printEmpty(st) {
-  const src = P.source || 'deck';
-  if ((src === 'deck' && deck.length) || (src === 'convert' && cv.length) || (src === 'both' && (deck.length || cv.length))) return false;
-  st.textContent = src === 'convert' ? 'No converted cards yet. Split a PDF or images in Convert first.' : 'Check a decklist first (or choose “Converted cards” under Cards from).';
+  if ((P.srcDeck !== false && deck.length) || (P.srcConvert && cv.length) || (P.srcImages && myImgs.length)) return false;
+  st.textContent = !P.srcDeck && !P.srcConvert && !P.srcImages ? 'Tick at least one place under “Cards from”.'
+    : 'Nothing to print yet: ' + [P.srcDeck !== false && 'check a deck list', P.srcConvert && 'split cards in Convert', P.srcImages && 'add images under My images'].filter(Boolean).join(', or ') + '.';
   st.className = 'status err'; return true;
 }
 async function makePdf(limit) {
@@ -3035,7 +3039,7 @@ renderJgCards(); renderJg();
 // The working project lives in the usual places; saving copies it into one record
 // ("project:<id>") that can be opened again later or exported as a file.
 const PROJ_LS = ['deck-v1', 'deckText', 'extras', 'frame-v1', 'frame-card-v1', 'maker-v1', 'ai-deck-chat', 'an-format', 'an-roles', 'an-combos', 'an-review', 'an-ai-opts'];
-const isProjKey = k => typeof k === 'string' && (k.startsWith('art:') || k.startsWith('print:') || k === 'cv-session' || k === 'styleRef' || k === 'maker-art');
+const isProjKey = k => typeof k === 'string' && (k.startsWith('art:') || k.startsWith('print:') || k === 'cv-session' || k === 'styleRef' || k === 'maker-art' || k === 'my-images');
 let projCur = LS.get('project-cur', null);            // { id, name } of the open project
 let projIndex = LS.get('projects-index', []);         // [{ id, name, savedAt, cards }]
 function showProjName() { $('#projName').textContent = projCur?.name || 'Untitled (not saved)'; $('#hdrProject').textContent = projCur?.name || 'Untitled'; }
@@ -3399,6 +3403,105 @@ $('#artClear').addEventListener('click', async () => {
   if (v === 'art' || v === 'both') await deleteArtFor(deck.map((_, i) => i));
   if (v === 'list' || v === 'both') { $('#deckText').value = ''; LS.set('deckText', ''); deck = []; LS.set('deck-v1', deck); LOG.log('info', 'app', 'Cleared the deck list'); }
   stopFlag = false; renderGrid(); updateArtStatus();
+});
+
+// ---------- My images: the user's own card images, printed as-is ----------
+const fitCache = new Map();
+store.get('my-images').then(v => { if (Array.isArray(v)) myImgs = v; renderMyImgs(); renderPrintUI(); }).catch(() => {});
+const saveMyImgs = () => store.set('my-images', myImgs);
+// geometry only: an image that's already card-shaped is used untouched
+async function fitToCard(m) {
+  const mode = settings.myImgFit || 'cover';
+  const id = `${m.id}|${mode}`; if (fitCache.has(id)) return fitCache.get(id);
+  const im = await loadImg(m.img);
+  const W = im.naturalWidth, H = im.naturalHeight, want = 63 / 88;
+  let out = m.img;
+  if (Math.abs(W / H - want) / want > 0.015) {
+    const c = document.createElement('canvas');
+    if (mode === 'contain') {
+      c.width = Math.max(W, Math.round(H * want)); c.height = Math.max(H, Math.round(W / want));
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, (c.width - W) / 2, (c.height - H) / 2);
+    } else {
+      const cw = W / H > want ? Math.round(H * want) : W, ch = W / H > want ? H : Math.round(W / want);
+      c.width = cw; c.height = ch;
+      if (mode === 'stretch') c.getContext('2d').drawImage(im, 0, 0, cw, ch);
+      else c.getContext('2d').drawImage(im, (W - cw) / 2, (H - ch) / 2, cw, ch, 0, 0, cw, ch);
+    }
+    out = c.toDataURL('image/png');
+  }
+  fitCache.set(id, out); return out;
+}
+async function myPrintItems() {
+  const out = [];
+  for (const m of myImgs) if ((m.qty ?? 1) > 0) out.push({ key: 'my:' + m.id, entry: { qty: m.qty ?? 1, name: m.name }, card: { name: m.name || 'My image', faces: [{ name: m.name || 'My image' }], dfc: false, custom: true }, cvImg: await fitToCard(m), raw: true });
+  return out;
+}
+function renderMyImgs() {
+  const n = myImgs.reduce((t, m) => t + (m.qty ?? 1), 0);
+  $('#myImgTag').textContent = myImgs.length ? `${myImgs.length} image${myImgs.length === 1 ? '' : 's'} · ${n} to print` : '';
+  $('#myImgClear').hidden = !myImgs.length;
+  $('#myImgFit').value = settings.myImgFit || 'cover';
+  $('#myImgList').innerHTML = myImgs.map((m, i) => `<div class="myimg" data-mi="${i}">
+      <img src="${m.img}" alt="">
+      <div class="myimg-f">
+        <input type="text" data-mf="name" value="${esc(m.name || '')}" placeholder="Card name (optional)" aria-label="Card name">
+        <div class="row tight">
+          <label class="small">Copies <input type="number" data-mf="qty" min="0" max="99" value="${m.qty ?? 1}" aria-label="Copies"></label>
+          <button class="btn small ghost" data-mact="text">Add frame &amp; text</button>
+          <button class="btn small ghost" data-mact="rm" aria-label="Remove ${esc(m.name || 'image')}">✕</button>
+        </div>
+        <span class="hint small" data-mmsg>${m.note ? esc(m.note) : ''}</span>
+      </div></div>`).join('');
+}
+$('#myImgFiles').addEventListener('change', async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  const have = new Set(myImgs.map(m => m.hash).filter(Boolean));
+  let added = 0, dups = 0;
+  for (const f of files) {
+    const hash = await fileHash(f);
+    if (have.has(hash)) { dups++; continue; } have.add(hash);
+    const img = await readFileAsDataURL(f);                      // the file exactly as it is
+    const name = f.name.replace(/\.[a-z0-9]+$/i, '').replace(/_+/g, ' ').replace(/\s*\(\d+\)$/, '').trim();
+    myImgs.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, img, qty: 1, hash });
+    added++;
+  }
+  await saveMyImgs();
+  if (added && !P.srcImages) { P.srcImages = true; printChanged(); }
+  renderMyImgs(); renderPrintUI();
+  LOG.log('info', 'print', `Added ${added} of my images${dups ? `, skipped ${dups} duplicate${dups > 1 ? 's' : ''}` : ''}`);
+  $('#printStatus').textContent = `Added ${added} image${added === 1 ? '' : 's'}${dups ? ` (skipped ${dups} already in the list)` : ''}.`;
+});
+$('#myImgFit').addEventListener('change', e => { settings.myImgFit = e.target.value; saveSettings(); fitCache.clear(); renderPrintUI(); });
+$('#myImgClear').addEventListener('click', async () => {
+  if (!confirm('Remove all of your images from the print list?')) return;
+  myImgs = []; fitCache.clear(); await saveMyImgs(); renderMyImgs(); renderPrintUI();
+});
+$('#myImgList').addEventListener('change', async e => {
+  const row = e.target.closest('[data-mi]'); if (!row) return; const m = myImgs[+row.dataset.mi];
+  if (e.target.dataset.mf === 'name') m.name = e.target.value.trim();
+  if (e.target.dataset.mf === 'qty') m.qty = Math.max(0, Math.min(99, +e.target.value || 0));
+  await saveMyImgs(); renderMyImgs(); renderPrintUI();
+});
+$('#myImgList').addEventListener('click', async e => {
+  const b = e.target.closest('[data-mact]'); if (!b) return;
+  const row = b.closest('[data-mi]'); const i = +row.dataset.mi; const m = myImgs[i];
+  if (b.dataset.mact === 'rm') { myImgs.splice(i, 1); fitCache.clear(); await saveMyImgs(); renderMyImgs(); renderPrintUI(); return; }
+  // with text: look the card up, put it in the deck list and use this picture as its art
+  const msg = row.querySelector('[data-mmsg]');
+  if (!m.name) { msg.textContent = 'Type the card’s name first.'; return; }
+  b.disabled = true; msg.textContent = 'Looking up the card…';
+  try {
+    const card = (await exactCard(m.name).catch(() => null)) || (await fuzzyCard(m.name));
+    if (!card) throw new Error('no card by that name');
+    const t = $('#deckText');
+    if (!deck.some(d => d.card.name.toLowerCase() === card.name.toLowerCase())) { t.value = t.value.replace(/\s*$/, '') + `\n${Math.max(1, m.qty ?? 1)} ${card.name}\n`; LS.set('deckText', t.value); }
+    await addArtVersion(artKey(card, 0), m.img, { name: card.name, kind: 'my image', autosave: false });
+    await checkDeck(); thumbs.clear();
+    if (P.srcDeck === false) { P.srcDeck = true; printChanged(); }
+    m.qty = 0; m.note = `In the deck list as ${card.name}, with frame and text. Copies here set to 0 so it doesn’t print twice.`;
+    await saveMyImgs(); renderMyImgs(); renderPrintUI();
+    LOG.log('info', 'print', `My image used as art for ${card.name}`);
+  } catch (err) { msg.textContent = 'Could not find that card: ' + err.message; b.disabled = false; }
 });
 
 // ---------- Clear this page (trash button in the header) ----------
